@@ -169,10 +169,9 @@ def test_job_of_a_dead_instance_is_not_waited_for_forever(fake_redis):
         assert generation.submit(1, user_id=5) != job_id  # a new build can start
 
 
-def test_without_worker_builds_run_in_this_process(fake_redis, monkeypatch):
-    from app.tasks import celery
-    monkeypatch.setattr(celery.conf, "task_always_eager", True)
-    with patch.object(generation, "build_documents", return_value=True) as build:
+def test_without_worker_builds_run_in_this_process(fake_redis):
+    with patch.object(generation, "_eager", return_value=True), \
+         patch.object(generation, "build_documents", return_value=True) as build:
         job_id = generation.submit(3, user_id=5)
         for _ in range(100):
             if generation.get_job(job_id)["state"] == generation.DONE:
@@ -182,10 +181,9 @@ def test_without_worker_builds_run_in_this_process(fake_redis, monkeypatch):
     build.assert_called_once_with(3, version=job_id)
 
 
-def test_with_worker_builds_go_to_celery(fake_redis, monkeypatch):
-    from app.tasks import celery
-    monkeypatch.setattr(celery.conf, "task_always_eager", False)
-    with patch("app.tasks.docx_task.generate_docx_task.apply_async") as apply_async:
+def test_with_worker_builds_go_to_celery(fake_redis):
+    with patch.object(generation, "_eager", return_value=False), \
+         patch("app.tasks.docx_task.generate_docx_task.apply_async") as apply_async:
         job_id = generation.submit(3, user_id=5)
     apply_async.assert_called_once_with(args=[3, job_id], task_id=job_id)
 
