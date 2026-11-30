@@ -1,13 +1,15 @@
 <div align="center">
 
-<img src="docs/assets/logo.svg" width="104" alt="MLGR logo">
+<a href="https://mlgr.onrender.com"><img src="docs/assets/banner.png" alt="MLGR — formatted academic reports with AI"></a>
 
-# MLGR
+# <img src="docs/assets/logo.svg" width="38" align="top" alt=""> MLGR
 
 **Лабораторні, реферати й курсові за ДСТУ 3008:2015 — за хвилини, а не за вечір.**
 
 Write the content; MLGR builds a properly formatted `.docx`, PDF or LaTeX document,
 and AI drafts the introduction and the conclusion from your own work.
+
+<a href="https://mlgr.onrender.com"><img src="https://img.shields.io/badge/▶%20Try%20it%20live-mlgr.onrender.com-ec4899?style=for-the-badge&labelColor=2b2040" alt="Try it live"></a>
 
 [![CI](https://github.com/yujilong07/MLGR/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/yujilong07/MLGR/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](backend/requirements.txt)
@@ -18,7 +20,7 @@ and AI drafts the introduction and the conclusion from your own work.
 [![Security policy](https://img.shields.io/badge/security-policy-2563eb)](SECURITY.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0a0a0b)](LICENSE)
 
-[Features](#features) · [Demo](#demo) · [Quick start](#quick-start) · [Architecture](#architecture) · [Configuration](#configuration) · [Contributing](#contributing) · [Security](SECURITY.md)
+[Live app](https://mlgr.onrender.com) · [Features](#features) · [Demo](#demo) · [Quick start](#quick-start) · [Architecture](#architecture) · [Configuration](#configuration) · [Contributing](#contributing) · [Security](SECURITY.md)
 
 <br>
 
@@ -266,6 +268,8 @@ package, run the tests, pin the new version.
 
 <div align="center">
 
-[MIT License](LICENSE) · made for students who would rather learn than fight with margins
+<img src="docs/assets/mascot.svg" width="72" alt=""><br>
+
+[mlgr.onrender.com](https://mlgr.onrender.com) · [MIT License](LICENSE) · made for students who would rather learn than fight with margins
 
 </div>
