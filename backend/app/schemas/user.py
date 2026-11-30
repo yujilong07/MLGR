@@ -1,12 +1,15 @@
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
+
+Short = Annotated[str, Field(max_length=500)]
 
 
 class UserCreate(BaseModel):
-    username: Optional[str] = None
+    username: Optional[Annotated[str, Field(max_length=50)]] = None
     email: EmailStr
-    password: str
+    # bcrypt only looks at the first 72 bytes anyway
+    password: Annotated[str, Field(max_length=128)]
 
     @field_validator("password")
     @classmethod
@@ -17,8 +20,8 @@ class UserCreate(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    email: str
-    password: str
+    email: Annotated[str, Field(max_length=320)]
+    password: Annotated[str, Field(max_length=1024)]
 
 
 class UserResponse(BaseModel):
@@ -45,11 +48,11 @@ class AuthResponse(BaseModel):
 class Profile(BaseModel):
     """Defaults for new reports ("Мої дані"); every field is optional."""
     level: Optional[Literal["university", "school"]] = None
-    ministry: Optional[str] = None
-    institution: Optional[str] = None
-    city: Optional[str] = None
-    faculty: Optional[str] = None
-    department: Optional[str] = None
-    group: Optional[str] = None
-    student_name: Optional[str] = None
+    ministry: Optional[Short] = None
+    institution: Optional[Short] = None
+    city: Optional[Short] = None
+    faculty: Optional[Short] = None
+    department: Optional[Short] = None
+    group: Optional[Short] = None
+    student_name: Optional[Short] = None
     student_gender: Optional[Literal["m", "f"]] = None
