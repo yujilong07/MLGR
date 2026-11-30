@@ -71,6 +71,4 @@ class GeneratedFile(SQLModel, table=True):
     version : str = Field(max_length=32)
     size : int = Field(default=0)
     data : bytes = Field(sa_column=Column(LargeBinary, nullable=False))
-    # naive UTC
-    created_at : datetime = Field(default_factory=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
-                                  index=True)
+    created_at : datetime = Field(default_factory=lambda: datetime.now(timezone.utc), index=True)

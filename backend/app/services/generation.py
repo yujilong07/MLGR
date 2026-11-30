@@ -117,10 +117,14 @@ _executor: ThreadPoolExecutor | None = None
 _executor_lock = Lock()
 
 
-def _dispatch(job_id: str, report_id: int):
+def _eager() -> bool:
+    """No Celery worker: CELERY_TASK_ALWAYS_EAGER (see app/tasks/__init__.py)."""
     from app.tasks import celery
+    return bool(celery.conf.get("task_always_eager"))
 
-    if celery.conf.task_always_eager:
+
+def _dispatch(job_id: str, report_id: int):
+    if _eager():
         # No worker (one Render service): build in this process, CONCURRENCY at a time
         global _executor
         with _executor_lock:
@@ -165,7 +169,8 @@ def run_job(job_id: str, report_id: int) -> bool:
 # ── the build itself ─────────────────────────────────────────────────────────
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    # Timezone-aware: SQLModel >= 0.0.50 refuses naive datetimes for datetime fields
+    return datetime.now(timezone.utc)
 
 
 def _read(path: str) -> bytes:
