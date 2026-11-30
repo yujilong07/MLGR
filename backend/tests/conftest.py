@@ -55,6 +55,10 @@ class FakeRedis:
         self.kv[key] = value
         return True
 
+    def incr(self, key):
+        self.kv[key] = str(int(self.kv.get(key) or 0) + 1)
+        return int(self.kv[key])
+
     def delete(self, *keys):
         for key in keys:
             self.kv.pop(key, None)
@@ -121,6 +125,12 @@ def auth_token_fixture(client):
 @pytest.fixture(name="auth_headers")
 def auth_headers_fixture(auth_token):
     return {"Authorization": f"Bearer {auth_token}"}
+
+
+@pytest.fixture(name="stream_token")
+def stream_token_fixture(client, auth_headers):
+    """EventSource URLs take a short stream-only token, not the session token."""
+    return client.post("/auth/stream-token", headers=auth_headers).json()["token"]
 
 
 _REPORT_PAYLOAD = {

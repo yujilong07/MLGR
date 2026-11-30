@@ -204,32 +204,32 @@ def test_generate_when_queue_is_full(client, auth_headers, report_id):
     assert "завантажений" in response.json()["detail"]
 
 
-def test_status_shows_place_in_queue_then_done(client, auth_token, report_id, fake_redis):
+def test_status_shows_place_in_queue_then_done(client, stream_token, report_id, fake_redis):
     with patch.object(generation, "_dispatch"):
         job_id = generation.submit(report_id, user_id=1)
     queued = generation.get_job(job_id)
     with patch.object(generation, "progress", side_effect=[
             (queued, 2), ({**queued, "state": "running"}, 0), ({**queued, "state": "done"}, 0)]), \
          patch("app.routes.generate.asyncio.sleep"):
-        response = client.get(f"/reports/{report_id}/generate/status?task_id={job_id}&token={auth_token}")
+        response = client.get(f"/reports/{report_id}/generate/status?task_id={job_id}&token={stream_token}")
     assert "перед вами 2 документи" in response.text
     assert "Складаємо документ" in response.text
     assert '"done"' in response.text
 
 
-def test_status_passes_the_error_on(client, auth_token, report_id, fake_redis):
+def test_status_passes_the_error_on(client, stream_token, report_id, fake_redis):
     with patch.object(generation, "_dispatch"):
         job_id = generation.submit(report_id, user_id=1)
     with patch.object(generation, "build_documents", side_effect=RuntimeError):
         generation.run_job(job_id, report_id)
-    response = client.get(f"/reports/{report_id}/generate/status?task_id={job_id}&token={auth_token}")
+    response = client.get(f"/reports/{report_id}/generate/status?task_id={job_id}&token={stream_token}")
     assert '"error"' in response.text and generation.FAILED_MESSAGE in response.text
 
 
-def test_status_of_someone_elses_job(client, auth_token, report_id, fake_redis):
+def test_status_of_someone_elses_job(client, stream_token, report_id, fake_redis):
     with patch.object(generation, "_dispatch"):
         job_id = generation.submit(report_id, user_id=999)
-    response = client.get(f"/reports/{report_id}/generate/status?task_id={job_id}&token={auth_token}")
+    response = client.get(f"/reports/{report_id}/generate/status?task_id={job_id}&token={stream_token}")
     assert response.status_code == 404
 
 

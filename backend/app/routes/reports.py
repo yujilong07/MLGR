@@ -1,17 +1,21 @@
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form
+import os
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status, UploadFile, File, Form
 from typing import Optional
 from pydantic import BaseModel, Field
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 from app.database import get_session
 from app.models.report import Report, ReportImage
 from app.models.user import User
 from app.schemas.report import ReportCreate, ReportUpdate, ReportResponse
 from app.services.auth_service import get_current_user
-from app.services.image_store import delete_image as remove_image, is_available, ordered, save_image
+from app.services.image_store import check_quota, delete_image as remove_image, is_available, ordered, save_image
+from app.limiter import limiter, get_user_email
 from app.services.generation import delete_files as delete_generated_files
 from app.services.latex_doc import parse_latex_body
 
 UNPLACED = "u"
+MAX_REPORTS_PER_USER = int(os.getenv("MAX_REPORTS_PER_USER", "300"))
 
 reports_router = APIRouter()
 
@@ -19,7 +23,12 @@ reports_router = APIRouter()
 # never block the event loop (with `async def` every query to a remote Postgres did).
 
 @reports_router.post('', response_model=ReportResponse, status_code=status.HTTP_201_CREATED)
-def create_report(report_data: ReportCreate, current_user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+@limiter.limit("30/minute", key_func=get_user_email)
+def create_report(request: Request, report_data: ReportCreate, current_user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    count = session.exec(select(func.count()).select_from(Report).where(Report.user_id == current_user.id)).one()
+    if count >= MAX_REPORTS_PER_USER:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail=f"У вас уже {count} робіт — це максимум. Видаліть непотрібні, щоб створити нову")
     new_report = Report(user_id=current_user.id, **report_data.model_dump())
     session.add(new_report)
     session.commit()
@@ -38,8 +47,10 @@ def get_report_by_id(id: int, current_user: User = Depends(get_current_user), se
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     return report
 
+# Autosave sends at most about one request a second while typing
 @reports_router.patch('/{id}', response_model=ReportResponse, status_code=status.HTTP_200_OK)
-def update_report_by_id(id: int, report_data: ReportUpdate, current_user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+@limiter.limit("240/minute", key_func=get_user_email)
+def update_report_by_id(request: Request, id: int, report_data: ReportUpdate, current_user: User = Depends(get_current_user), session: Session = Depends(get_session)):
     report = session.exec(select(Report).where(Report.id == id, Report.user_id == current_user.id)).first()
     if not report:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
@@ -99,7 +110,9 @@ def delete_report_by_id(id: int, current_user: User = Depends(get_current_user),
     return None
 
 @reports_router.post('/{id}/images', status_code=status.HTTP_201_CREATED)
+@limiter.limit("60/minute", key_func=get_user_email)
 def upload_image(
+    request: Request,
     id: int,
     file: UploadFile = File(...),
     caption: str = Form(...),
@@ -111,6 +124,7 @@ def upload_image(
     if not report:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
 
+    check_quota(session, id, current_user.id)
     image = save_image(session, id, file.file.read(), section_path, caption)
     return {"id": image.id, "filename": image.filename, "caption": image.caption}
 

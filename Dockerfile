@@ -18,11 +18,15 @@ COPY frontend/ /frontend/
 
 # No worker: builds run inside the web process, GENERATION_CONCURRENCY at a time (keep 1–2 on
 # 512 MB). More uvicorn processes: WEB_CONCURRENCY. All tuning variables are listed in README.md.
+# CLIENT_IP_HEADER: Render's Cloudflare edge sets True-Client-IP; X-Forwarded-For can be
+# forged by the client (rate limits per address rely on this). API_DOCS: no public /docs.
 ENV FRONTEND_DIR=/frontend \
     UPLOADS_DIR=/app/uploads \
     GENERATED_DIR=/app/generated \
     CELERY_TASK_ALWAYS_EAGER=true \
-    GENERATION_CONCURRENCY=2
+    GENERATION_CONCURRENCY=2 \
+    CLIENT_IP_HEADER=True-Client-IP \
+    API_DOCS=false
 
 EXPOSE 8000
 

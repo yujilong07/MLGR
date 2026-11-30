@@ -68,7 +68,8 @@ function toast(msg, type = 'ok') {
   if (!wrap) { wrap = Object.assign(document.createElement('div'), { className: 'toast-wrap' }); document.body.appendChild(wrap); }
   const el = document.createElement('div');
   el.className = `toast ${type}`;
-  el.innerHTML = `<span class="t-dot"></span><span>${msg}</span>`;
+  el.innerHTML = '<span class="t-dot"></span><span></span>';
+  el.lastElementChild.textContent = msg;
   wrap.appendChild(el);
   setTimeout(() => el.remove(), 3400);
 }
@@ -119,8 +120,13 @@ let katexPromise = null;
 function ensureKatex() {
   if (window.katex) return Promise.resolve(window.katex);
   katexPromise ??= new Promise((resolve, reject) => {
-    document.head.appendChild(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `${KATEX_BASE}/katex.min.css` }));
-    const s = Object.assign(document.createElement('script'), { src: `${KATEX_BASE}/katex.min.js`, async: true });
+    // integrity: the browser refuses the file if the CDN copy was ever changed
+    document.head.appendChild(Object.assign(document.createElement('link'), {
+      rel: 'stylesheet', href: `${KATEX_BASE}/katex.min.css`, crossOrigin: 'anonymous',
+      integrity: 'sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+' }));
+    const s = Object.assign(document.createElement('script'), {
+      src: `${KATEX_BASE}/katex.min.js`, async: true, crossOrigin: 'anonymous',
+      integrity: 'sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg' });
     s.onload = () => resolve(window.katex);
     s.onerror = () => { katexPromise = null; reject(new Error('KaTeX не завантажився')); };
     document.head.appendChild(s);
@@ -993,6 +999,8 @@ async function initEditor() {
   });
 
   for (const secs of [document.getElementById('sections-container'), document.getElementById('appendix-container')]) {
+    // first, as the inline onclick="" attributes these replace (the CSP forbids inline handlers)
+    for (const type of ['click', 'input', 'change', 'dragover', 'dragleave', 'drop']) secs?.addEventListener(type, onStructureEvent);
     secs?.addEventListener('click', onImageCardEvent);
     secs?.addEventListener('input', onImageCardEvent);
     secs?.addEventListener('click', onBlocksClick);
@@ -1530,14 +1538,10 @@ function itemBodyHtml(path, item, ctx) {
         </div>
         <div class="form-group">
           <label>Рисунки <span class="text-muted">— ідуть після тексту, у цьому порядку; клік — перегляд</span></label>
-          <div class="upload-zone" onclick="triggerUpload('${path}')"
-               ondragover="event.preventDefault(); this.classList.add('drag')"
-               ondragleave="this.classList.remove('drag')"
-               ondrop="handleDrop(event,'${path}'); this.classList.remove('drag')">
+          <div class="upload-zone" data-upload="${path}">
             ${ICONS.image} Перетягніть зображення або натисніть, щоб вибрати
           </div>
-          <input type="file" id="fu-${id}" accept="image/*" multiple style="display:none"
-                 onchange="handleFileInput(this, '${path}')">
+          <input type="file" id="fu-${id}" accept="image/*" multiple style="display:none" data-file-input="${path}">
           <div class="img-grid" id="imgs-${id}"></div>
         </div>`;
 }
@@ -1552,14 +1556,14 @@ function itemHtml(path, item, depth, label, ctx) {
     ? (item.subsections || []).map((sub, k) => itemHtml(`${path}.${k}`, sub, depth + 1, `${label}.${k + 1}`, ctx)).join('')
     : '';
   const addKid = depth < 3
-    ? `<div><button class="btn btn-ghost btn-sm" onclick="addChild('${path}')">${ICONS.plus} ${CHILD_NAME[depth]} ${label}.${(item.subsections || []).length + 1}</button></div>`
+    ? `<div><button class="btn btn-ghost btn-sm" data-add-child="${path}">${ICONS.plus} ${CHILD_NAME[depth]} ${label}.${(item.subsections || []).length + 1}</button></div>`
     : '';
   return `
     <div class="section-item ${depth > 1 ? 'subsection-item' : ''} depth-${depth}" id="sec-${id}">
       <div class="section-head">
         <span class="sec-num">${depth === 1 && item.appendix ? `Додаток ${label}` : label}</span>
-        <input class="sec-name" placeholder="${ph}" value="${esc(item.title)}" oninput="setBlockTitle('${path}', this.value)">
-        <button class="btn btn-ghost btn-sm" onclick="removeItem('${path}')" title="Видалити">${ICONS.trash}</button>
+        <input class="sec-name" placeholder="${ph}" value="${esc(item.title)}" data-title-path="${path}">
+        <button class="btn btn-ghost btn-sm" data-remove-item="${path}" title="Видалити">${ICONS.trash}</button>
       </div>
       <div class="section-body">
         ${itemBodyHtml(path, item, ctx)}
@@ -1737,9 +1741,9 @@ function renderOutline() {
         <span class="ol-title ${s.title.trim() ? '' : 'untitled'}">${esc(s.title.trim() || 'Без назви')}</span>
       </a>
       ${latex ? '' : `<span class="ol-actions">
-        <button class="pv-icon-btn" title="Вище" ${first ? 'disabled' : ''} onclick="moveSection(${i},-1)">${ICONS.up}</button>
-        <button class="pv-icon-btn" title="Нижче" ${last ? 'disabled' : ''} onclick="moveSection(${i},1)">${ICONS.down}</button>
-        <button class="pv-icon-btn" title="Додати підрозділ" onclick="addSubsection(${i})">${ICONS.plus}</button>
+        <button class="pv-icon-btn" title="Вище" ${first ? 'disabled' : ''} data-move="${i}" data-dir="-1">${ICONS.up}</button>
+        <button class="pv-icon-btn" title="Нижче" ${last ? 'disabled' : ''} data-move="${i}" data-dir="1">${ICONS.down}</button>
+        <button class="pv-icon-btn" title="Додати підрозділ" data-add-sub="${i}">${ICONS.plus}</button>
       </span>`}
     </div>
     ${(s.subsections || []).map((sub, j) => `
@@ -1751,6 +1755,8 @@ function renderOutline() {
   const main = sections.map((s, i) => s.appendix ? '' : row(s, i)).join('');
   const apps = sections.map((s, i) => s.appendix ? row(s, i) : '').join('');
   nav.innerHTML = main + (apps ? `<p class="ol-group">Додатки</p>${apps}` : '');
+  nav.querySelectorAll('[data-move]').forEach(b => b.onclick = () => moveSection(Number(b.dataset.move), Number(b.dataset.dir)));
+  nav.querySelectorAll('[data-add-sub]').forEach(b => b.onclick = () => addSubsection(Number(b.dataset.addSub)));
 
   nav.querySelectorAll('.ol-link').forEach(a => a.onclick = e => {
     e.preventDefault();
@@ -1903,6 +1909,36 @@ function bindCourseCard() {
     renderCalendar();
     refreshLive();
   });
+}
+
+/* ── section structure: titles, add / remove, image drop zones (delegated) ── */
+function onStructureEvent(e) {
+  const t = e.target;
+  const zone = t.closest?.('[data-upload]');
+  switch (e.type) {
+    case 'click': {
+      if (zone) return triggerUpload(zone.dataset.upload);
+      const child = t.closest('[data-add-child]');
+      if (child) return addChild(child.dataset.addChild);
+      const rm = t.closest('[data-remove-item]');
+      if (rm) return removeItem(rm.dataset.removeItem);
+      return;
+    }
+    case 'input':
+      if (t.matches('[data-title-path]')) setBlockTitle(t.dataset.titlePath, t.value);
+      return;
+    case 'change':
+      if (t.matches('[data-file-input]')) handleFileInput(t, t.dataset.fileInput);
+      return;
+    case 'dragover':
+      if (zone) { e.preventDefault(); zone.classList.add('drag'); }
+      return;
+    case 'dragleave':
+      zone?.classList.remove('drag');
+      return;
+    case 'drop':
+      if (zone) { zone.classList.remove('drag'); handleDrop(e, zone.dataset.upload); }
+  }
 }
 
 /* ── file upload ── */
@@ -2361,7 +2397,10 @@ async function streamConclusion() {
   };
 
   setStatus('Читаємо роботу…');
-  sse_conc = new EventSource(`${API_URL}/reports/${reportId}/stream-conclusion?token=${auth.token()}`);
+  let url;
+  try { url = await streamUrl(`/reports/${reportId}/stream-conclusion`); }
+  catch (ex) { fail(ex.message); return; }
+  sse_conc = new EventSource(url);
 
   sse_conc.onmessage = e => {
     const data = JSON.parse(e.data);
@@ -2694,12 +2733,14 @@ function closeTourInvite() {
 // Builds .docx + .pdf on the server; resolves when the files are ready
 function runGeneration(id, onStatus) {
   return new Promise(async (resolve, reject) => {
-    let task;
-    try { task = await req('POST', `/reports/${id}/generate`); }
-    catch (ex) { reject(ex); return; }
+    let task, url;
+    try {
+      task = await req('POST', `/reports/${id}/generate`);
+      url = await streamUrl(`/reports/${id}/generate/status?task_id=${encodeURIComponent(task.task_id)}`);
+    } catch (ex) { reject(ex); return; }
 
     let finished = false;
-    const es = new EventSource(`${API_URL}/reports/${id}/generate/status?task_id=${task.task_id}&token=${auth.token()}`);
+    const es = new EventSource(url);
     const finish = (err) => {
       if (finished) return;
       finished = true;
@@ -2714,6 +2755,13 @@ function runGeneration(id, onStatus) {
     };
     es.onerror = () => finish(new Error('Втрачено зʼєднання з сервером'));
   });
+}
+
+// EventSource cannot send headers, so a stream gets a one-minute token that can only open
+// streams: the session token itself never shows up in URLs (server and proxy logs)
+async function streamUrl(path) {
+  const { token } = await req('POST', '/auth/stream-token');
+  return `${API_URL}${path}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
 }
 
 function fileName(title, ext) {
@@ -2738,7 +2786,9 @@ let pdfjsPromise = null;
 function loadPdfJs() {
   if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
   pdfjsPromise ??= new Promise((resolve, reject) => {
-    const s = Object.assign(document.createElement('script'), { src: PDFJS_URL, async: true });
+    const s = Object.assign(document.createElement('script'), {
+      src: PDFJS_URL, async: true, crossOrigin: 'anonymous',
+      integrity: 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e' });
     s.onload  = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER; resolve(window.pdfjsLib); };
     s.onerror = () => { pdfjsPromise = null; reject(new Error('Не вдалося завантажити переглядач PDF')); };
     document.head.appendChild(s);
@@ -3455,7 +3505,7 @@ function createPdfView(root, id) {
         status('Відкриваємо PDF…');
         const [lib, bytes] = await Promise.all([loadPdfJs(), fetchBytes(`/reports/${id}/download?format=pdf`)]);
         if (my !== gen) return;
-        pdf = await lib.getDocument({ data: bytes }).promise;
+        pdf = await lib.getDocument({ data: bytes, isEvalSupported: false }).promise;
       } catch (ex) {
         if (my !== gen) return;
         const unavailable = ex.message === 'PDF_UNAVAILABLE';

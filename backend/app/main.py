@@ -2,6 +2,7 @@ from app.logging_config import setup_logging
 
 setup_logging()
 
+import os
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -19,6 +20,7 @@ from app.routes.generate import generate_router
 from app.routes.upload import upload_router
 from app.routes.latex import latex_router
 from app.limiter import limiter
+from app.security import BodySizeLimit, SecurityHeaders
 from app.database import get_session
 from app.models.report import ReportImage
 from app.services.image_store import ensure_local, local_path
@@ -27,7 +29,15 @@ import structlog
 
 logger = structlog.get_logger().bind(service="app")
 
-app = FastAPI(title="Lab Report Generator")
+# The interactive API docs describe every endpoint to anyone: on in development,
+# off in production (API_DOCS=false in the root Dockerfile)
+API_DOCS = os.getenv("API_DOCS", "true").lower() not in ("0", "false", "no")
+app = FastAPI(
+    title="Lab Report Generator",
+    docs_url="/docs" if API_DOCS else None,
+    redoc_url="/redoc" if API_DOCS else None,
+    openapi_url="/openapi.json" if API_DOCS else None,
+)
 
 
 class StripApiPrefix:
@@ -45,15 +55,24 @@ class StripApiPrefix:
                 scope = dict(scope, path=new_path, raw_path=new_path.encode())
         await self.app(scope, receive, send)
 
+# Production serves the frontend from the same origin and needs no CORS at all; the local
+# docker compose serves it on :3000. Another frontend origin: CORS_ORIGINS=https://a,https://b.
+# No credentials: the API is authorised with a Bearer header, not with cookies.
+CORS_ORIGINS = [o.strip() for o in os.getenv(
+    "CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 app.add_middleware(StripApiPrefix)
+# Added last = run first: oversized requests are refused before anything reads them,
+# and every response (including CORS and static files) gets the security headers
+app.add_middleware(BodySizeLimit)
+app.add_middleware(SecurityHeaders)
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
@@ -90,7 +109,6 @@ app.include_router(generate_router, tags=["generate"])
 app.include_router(upload_router, tags=["upload"])
 app.include_router(latex_router, tags=["latex"])
 
-import os
 UPLOADS_DIR   = os.getenv("UPLOADS_DIR",   "/tmp/uploads")
 GENERATED_DIR = os.getenv("GENERATED_DIR", "/tmp/generated")
 os.makedirs(UPLOADS_DIR,   exist_ok=True)
