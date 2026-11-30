@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="MLGR axolotl">
+  <defs>
+    <linearGradient id="mlgr-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b2040"/>
+      <stop offset="1" stop-color="#151021"/>
+    </linearGradient>
+    <radialGradient id="mlgr-glow" cx="0.5" cy="0.45" r="0.5">
+      <stop offset="0" stop-color="#c084fc" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#c084fc" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mlgr-skin" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe0ef"/>
+      <stop offset="1" stop-color="#f9b4d6"/>
+    </linearGradient>
+    <linearGradient id="mlgr-gill" x1="1" y1="0" x2="0" y2="0">
+      <stop offset="0" stop-color="#ec4899"/>
+      <stop offset="1" stop-color="#c084fc"/>
+    </linearGradient>
+    <linearGradient id="mlgr-spark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f9a8d4"/>
+      <stop offset="1" stop-color="#c084fc"/>
+    </linearGradient>
+    <g id="mlgr-frond">
+      <circle cx="-7" cy="0" r="5.6"/>
+      <circle cx="-14.5" cy="-0.6" r="4.8"/>
+      <circle cx="-21" cy="-1.6" r="3.9"/>
+    </g>
+    <g id="mlgr-gills" fill="url(#mlgr-gill)">
+      <use href="#mlgr-frond" transform="translate(41 40) rotate(42)"/>
+      <use href="#mlgr-frond" transform="translate(36 50) rotate(14)"/>
+      <use href="#mlgr-frond" transform="translate(37 61) rotate(-14)"/>
+    </g>
+  </defs>
+
+
+  <use href="#mlgr-gills"/>
+  <use href="#mlgr-gills" transform="translate(128 0) scale(-1 1)"/>
+
+  <ellipse cx="64" cy="57" rx="31" ry="25" fill="url(#mlgr-skin)" stroke="#ee7fb8" stroke-width="2"/>
+  <ellipse cx="53" cy="42" rx="11" ry="5" fill="#ffffff" opacity="0.55" transform="rotate(-14 53 42)"/>
+
+  <path d="M48 55.5q5 4.6 10 0M70 55.5q5 4.6 10 0" fill="none" stroke="#3a1d33" stroke-width="2.8" stroke-linecap="round"/>
+  <ellipse cx="45.5" cy="63" rx="5" ry="3" fill="#f472b6" opacity="0.55"/>
+  <ellipse cx="82.5" cy="63" rx="5" ry="3" fill="#f472b6" opacity="0.55"/>
+  <path d="M58.5 63.5q2.75 3.2 5.5 0q2.75 3.2 5.5 0" fill="none" stroke="#3a1d33" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="33" y="74" width="62" height="44" rx="6" fill="#fbfaff"/>
+  <rect x="42" y="88" width="30" height="5" rx="2.5" fill="url(#mlgr-gill)"/>
+  <rect x="42" y="98" width="44" height="4" rx="2" fill="#c9c3d6"/>
+  <rect x="42" y="107" width="36" height="4" rx="2" fill="#c9c3d6"/>
+
+  <ellipse cx="46" cy="76" rx="7.5" ry="5.2" fill="url(#mlgr-skin)" stroke="#ee7fb8" stroke-width="1.8"/>
+  <ellipse cx="82" cy="76" rx="7.5" ry="5.2" fill="url(#mlgr-skin)" stroke="#ee7fb8" stroke-width="1.8"/>
+
+  </svg>
