@@ -1,65 +1,89 @@
-from pydantic import BaseModel, ConfigDict
+import json
 from datetime import datetime
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 Gender = Literal["m", "f"]
 Kind = Literal["lab", "essay", "course"]
 Level = Literal["university", "school"]
 EditorMode = Literal["form", "latex"]
 
+# Size limits: generous for any real work (a 100-page course work is far below them), but a
+# single request can no longer fill the database or the memory of the server.
+Short = Annotated[str, Field(max_length=500)]
+Lines = Annotated[str, Field(max_length=2_000)]       # several names, one per line
+Text = Annotated[str, Field(max_length=100_000)]
+LatexText = Annotated[str, Field(max_length=500_000)]
+Reference = Annotated[str, Field(max_length=2_000)]
+
+
+def _json_at_most(limit: int, what: str):
+    def check(value):
+        if value is not None and len(json.dumps(value, ensure_ascii=False)) > limit:
+            raise ValueError(f"{what} завеликий (більше {limit // 1_000_000 or limit // 1000} "
+                             f"{'млн' if limit >= 1_000_000 else 'тис.'} символів)")
+        return value
+    return AfterValidator(check)
+
+
+Sections = Annotated[Any, _json_at_most(3_000_000, "Текст роботи")]
+Meta = Annotated[dict, _json_at_most(100_000, "Блок даних курсової")]
+Bibliography = Annotated[list[Reference], Field(max_length=500)]
+
 
 class ReportCreate(BaseModel):
     kind: Kind = "lab"
     level: Level = "university"
-    title: str
-    discipline: str
-    teacher: str
+    title: Short
+    discipline: Short
+    teacher: Lines
     teacher_gender: Gender = "f"
-    student_name: str = ""
+    student_name: Lines = ""
     student_gender: Gender = "m"
-    group: str
-    ministry: str = "Міністерство освіти і науки України"
-    institution: str = ""
-    city: str = ""
-    faculty: str = ""
-    department: str = ""
-    teacher_position: str = ""
-    work_date: str = ""
-    goal: str = ""
-    introduction: Optional[str] = None
-    sections: Optional[Any] = None
-    conclusion: Optional[str] = None
-    bibliography: Optional[list[str]] = None
-    meta: Optional[dict] = None
+    group: Short
+    ministry: Short = "Міністерство освіти і науки України"
+    institution: Short = ""
+    city: Short = ""
+    faculty: Short = ""
+    department: Short = ""
+    teacher_position: Short = ""
+    work_date: Short = ""
+    goal: Text = ""
+    introduction: Optional[Text] = None
+    sections: Optional[Sections] = None
+    conclusion: Optional[Text] = None
+    bibliography: Optional[Bibliography] = None
+    meta: Optional[Meta] = None
     editor_mode: EditorMode = "form"
-    latex_source: Optional[str] = None
+    latex_source: Optional[LatexText] = None
 
 
 class ReportUpdate(BaseModel):
     kind: Optional[Kind] = None
     level: Optional[Level] = None
-    title: Optional[str] = None
-    discipline: Optional[str] = None
-    teacher: Optional[str] = None
+    title: Optional[Short] = None
+    discipline: Optional[Short] = None
+    teacher: Optional[Lines] = None
     teacher_gender: Optional[Gender] = None
-    student_name: Optional[str] = None
+    student_name: Optional[Lines] = None
     student_gender: Optional[Gender] = None
-    group: Optional[str] = None
-    ministry: Optional[str] = None
-    institution: Optional[str] = None
-    city: Optional[str] = None
-    faculty: Optional[str] = None
-    department: Optional[str] = None
-    teacher_position: Optional[str] = None
-    work_date: Optional[str] = None
-    goal: Optional[str] = None
-    introduction: Optional[str] = None
-    sections: Optional[Any] = None
-    conclusion: Optional[str] = None
-    bibliography: Optional[list[str]] = None
-    meta: Optional[dict] = None
+    group: Optional[Short] = None
+    ministry: Optional[Short] = None
+    institution: Optional[Short] = None
+    city: Optional[Short] = None
+    faculty: Optional[Short] = None
+    department: Optional[Short] = None
+    teacher_position: Optional[Short] = None
+    work_date: Optional[Short] = None
+    goal: Optional[Text] = None
+    introduction: Optional[Text] = None
+    sections: Optional[Sections] = None
+    conclusion: Optional[Text] = None
+    bibliography: Optional[Bibliography] = None
+    meta: Optional[Meta] = None
     editor_mode: Optional[EditorMode] = None
-    latex_source: Optional[str] = None
+    latex_source: Optional[LatexText] = None
 
 
 class ReportResponse(BaseModel):

@@ -10,13 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from openai import RateLimitError
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from app.database import get_session
 from app.models.report import Report, ReportImage
 from app.models.user import User
-from app.services.auth_service import get_current_user, authenticate_token
+from app.services.auth_service import get_current_user, authenticate_token, STREAM_SCOPE
 from app.services.ai_service import (
     stream_conclusion, generate_introduction, improve_section_text,
     build_report_context, CONCLUSION_PROMPT_VERSION, _MODEL,
@@ -28,7 +28,8 @@ from app.limiter import limiter, get_user_email
 
 
 class SectionTextRequest(BaseModel):
-    text: str
+    # one section's text; more would only burn the AI quota
+    text: str = Field(max_length=20_000)
 
 
 generate_router = APIRouter()
@@ -41,14 +42,14 @@ logger = structlog.get_logger().bind(service="generate")
 
 
 @generate_router.get('/reports/{id}/stream-conclusion')
-@limiter.limit("10/minute", key_func=get_user_email)
+@limiter.limit("10/minute;100/day", key_func=get_user_email)
 def stream_conclusion_endpoint(
     request: Request,
     id: int,
     token: str = Query(...),
     session: Session = Depends(get_session, scope="function"),
 ):
-    current_user = authenticate_token(token, session)
+    current_user = authenticate_token(token, session, scope=STREAM_SCOPE)
     report = session.exec(select(Report).where(Report.id == id, Report.user_id == current_user.id)).first()
     if not report:
         raise HTTPException(status_code=404, detail="Not found")
@@ -127,7 +128,7 @@ def stream_conclusion_endpoint(
 
 
 @generate_router.post('/reports/{id}/generate-introduction')
-@limiter.limit("10/minute", key_func=get_user_email)
+@limiter.limit("10/minute;100/day", key_func=get_user_email)
 def generate_introduction_endpoint(
     request: Request,
     id: int,
@@ -157,7 +158,7 @@ def generate_introduction_endpoint(
 
 
 @generate_router.post('/reports/{id}/improve-section')
-@limiter.limit("10/minute", key_func=get_user_email)
+@limiter.limit("10/minute;100/day", key_func=get_user_email)
 def improve_section_endpoint(
     request: Request,
     id: int,
@@ -217,7 +218,7 @@ def generate_status(
     token: str = Query(...),
     session: Session = Depends(get_session, scope="function"),
 ):
-    current_user = authenticate_token(token, session)
+    current_user = authenticate_token(token, session, scope=STREAM_SCOPE)
     job = generation.get_job(task_id)
     if not job or job.get("user_id") != current_user.id or job.get("report_id") != id:
         raise HTTPException(status_code=404, detail="Not found")

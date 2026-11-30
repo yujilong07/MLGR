@@ -1,11 +1,12 @@
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
 from sqlmodel import Session, select
 from app.database import get_session
 from app.models.report import Report, ReportImage
 from app.models.user import User
 from app.services.auth_service import get_current_user
-from app.services.image_store import save_image
+from app.services.image_store import check_quota, save_image
+from app.limiter import limiter, get_user_email
 
 upload_router = APIRouter()
 
@@ -16,7 +17,9 @@ def _human_number(section_path: str) -> str:
 
 
 @upload_router.post('/upload/image')
+@limiter.limit("60/minute", key_func=get_user_email)
 def upload_image(
+    request: Request,
     file: UploadFile = File(...),
     report_id: int = Form(...),
     section_index: Optional[int] = Form(None),
@@ -34,6 +37,7 @@ def upload_image(
     if not report:
         raise HTTPException(status_code=404, detail="Not found")
 
+    check_quota(session, report_id, current_user.id)
     image = save_image(session, report_id, file.file.read(), section_path,
                        caption=f"Зображення {_human_number(section_path)}")
     return {"url": f"/uploads/{image.filename}", "id": image.id,

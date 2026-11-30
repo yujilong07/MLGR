@@ -31,7 +31,19 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, SECRET_KEY, ALGORITHM)
 
-def authenticate_token(token: str, session: Session) -> User:
+# Streams (EventSource) cannot send an Authorization header, so the token travels in the URL
+# and ends up in server and proxy logs. Streams therefore get their own token: valid for a
+# minute, good only for opening a stream, refused everywhere else.
+STREAM_SCOPE = "stream"
+STREAM_TOKEN_TTL = timedelta(seconds=60)
+
+
+def create_stream_token(email: str) -> str:
+    return create_access_token({"email": email, "scope": STREAM_SCOPE}, STREAM_TOKEN_TTL)
+
+
+def authenticate_token(token: str, session: Session, scope: str | None = None) -> User:
+    """scope=None: a session token (API calls); scope=STREAM_SCOPE: a stream token (SSE)."""
     from app.services.cache_service import get_cached
     if get_cached(f"blacklist:{token}"):
         logger.warning("blacklisted_token_used")
@@ -39,7 +51,7 @@ def authenticate_token(token: str, session: Session) -> User:
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
         email = payload.get("email")
-        if email is None:
+        if email is None or payload.get("scope") != scope:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
     except JWTError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")

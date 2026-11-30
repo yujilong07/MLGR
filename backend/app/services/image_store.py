@@ -10,13 +10,20 @@ from fastapi import HTTPException
 from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlmodel import Session, func, select
 
-from app.models.report import ImageBlob, ReportImage
+from app.models.report import ImageBlob, Report, ReportImage
 
 logger = structlog.get_logger().bind(service="images")
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 # Wider than this is never needed: the figure is 127 mm wide in the document
 MAX_WIDTH_PX = 2000
+# Decoded size, checked before decoding: a 375 KB PNG of 11000x11000 white pixels unpacks to
+# ~1 GB of RAM and took the whole server down. 40 Mpx is above any screenshot or photo.
+MAX_PIXELS = int(os.getenv("MAX_IMAGE_MEGAPIXELS", "40")) * 1_000_000
+Image.MAX_IMAGE_PIXELS = MAX_PIXELS
+MAX_IMAGES_PER_REPORT = int(os.getenv("MAX_IMAGES_PER_REPORT", "150"))
+# image bytes one user may keep in the database (all reports together)
+MAX_IMAGE_BYTES_PER_USER = int(os.getenv("MAX_IMAGE_MB_PER_USER", "300")) * 1024 * 1024
 
 
 def uploads_dir() -> str:
@@ -34,9 +41,14 @@ def prepare_image(raw: bytes) -> tuple[bytes, str]:
     Screenshots stay PNG (crisp text); photos stay JPEG."""
     if len(raw) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="Зображення завелике (максимум 15 МБ)")
+    too_big = HTTPException(status_code=413, detail="Зображення має завеликі розміри в пікселях")
     try:
-        img = Image.open(io.BytesIO(raw))
+        img = Image.open(io.BytesIO(raw))  # reads only the header
+        if img.width * img.height > MAX_PIXELS:
+            raise too_big
         img.load()
+    except Image.DecompressionBombError:  # Pillow's own check, at twice MAX_PIXELS
+        raise too_big
     except (UnidentifiedImageError, OSError):
         raise HTTPException(status_code=400, detail="Файл не є зображенням")
 
@@ -53,6 +65,23 @@ def prepare_image(raw: bytes) -> tuple[bytes, str]:
         img = img.convert("RGBA")
     img.save(out, "PNG", optimize=True)
     return out.getvalue(), "png"
+
+
+def check_quota(session: Session, report_id: int, user_id: int):
+    """Before an upload: images per report and image bytes per user."""
+    count = session.exec(select(func.count()).select_from(ReportImage)
+                         .where(ReportImage.report_id == report_id)).one()
+    if count >= MAX_IMAGES_PER_REPORT:
+        raise HTTPException(status_code=409, detail=f"У звіті вже {count} зображень — це максимум")
+    used = session.exec(
+        select(func.coalesce(func.sum(func.length(ImageBlob.data)), 0))
+        .select_from(ImageBlob)
+        .join(ReportImage, ReportImage.id == ImageBlob.image_id)
+        .join(Report, Report.id == ReportImage.report_id)
+        .where(Report.user_id == user_id)
+    ).one()
+    if used >= MAX_IMAGE_BYTES_PER_USER:
+        raise HTTPException(status_code=409, detail="Закінчилося місце для зображень — видаліть непотрібні")
 
 
 def save_image(session: Session, report_id: int, raw: bytes, section_path: str, caption: str) -> ReportImage:

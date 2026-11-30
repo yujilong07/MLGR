@@ -1,6 +1,16 @@
 # DOMAIN=mlgr.duckdns.org -> automatic HTTPS (Let's Encrypt)
 # DOMAIN=:80              -> plain HTTP by IP address
 {$DOMAIN} {
+	# Same headers the API sends (backend/app/security.py), for the static frontend too
+	header {
+		Content-Security-Policy "default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src 'self' data: https://cdnjs.cloudflare.com https://fonts.gstatic.com; img-src 'self' data: blob:; worker-src 'self' blob: https://cdnjs.cloudflare.com; connect-src 'self' https://cdnjs.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		-Server
+	}
+
 	handle_path /api/* {
 		reverse_proxy backend:8000 {
 			# SSE (conclusion streaming, generation status) must not be buffered
