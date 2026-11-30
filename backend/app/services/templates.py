@@ -15,13 +15,20 @@ which gets the same JSON from GET /templates) draw it with one small set of elem
 
 Placeholders are report fields ({title}, {institution}, {group}, ...) plus words that depend
 on gender / number, defined per template in "words" ({did} -> Виконав / Виконала / Виконали).
-A new institution type or language (e.g. English) is a new entry here."""
+A new institution type or language (e.g. English) is a new entry here.
+
+The templates below TEMPLATES are for ДСТУ works in Ukrainian. Other combinations of the
+report's formatting standard and language (services/locale.py) have sets of their own,
+"<prefix><level>_<kind>": ДСТУ in English, the Italian frontespizio, an APA-style title page."""
 import re
 from datetime import datetime
 
+from app.services import locale as doc_locale
 from app.services.course_pages import course_words, report_meta_value, supervisors
 
 MINISTRY_UA = "Міністерство освіти і науки України"
+MINISTRY = {"uk": MINISTRY_UA, "en": "Ministry of Education and Science of Ukraine",
+            "it": "Ministry of Education and Science of Ukraine"}
 
 # Report fields a title page may show (the browser preview makes them editable in place)
 FIELDS = ("ministry", "institution", "city", "faculty", "department", "discipline", "title",
@@ -149,6 +156,247 @@ TEMPLATES = {
     },
 }
 
+# ── other standards and languages ────────────────────────────────────────────
+
+_EN_UNI_WORDS = {
+    "did":     {"of": "student", "m": "Performed by:", "f": "Performed by:", "pl": "Performed by:"},
+    "took":    {"of": "teacher", "m": "Checked by:", "f": "Checked by:"},
+    "did_lc":  {"of": "student", "m": "performed by:", "f": "performed by:", "pl": "performed by:"},
+    "checked": {"of": "teacher", "m": "checked by", "f": "checked by"},
+    "student_word": {"of": "student", "m": "Student:", "f": "Student:", "pl": "Students:"},
+    "teacher_word": {"of": "teacher", "m": "Instructor:", "f": "Instructor:"},
+}
+_EN_SCHOOL_WORDS = {
+    "did":     {"of": "student", "m": "Done by:", "f": "Done by:", "pl": "Done by:"},
+    "pupil":   {"of": "student", "m": "pupil of form", "f": "pupil of form", "pl": "pupils of form"},
+    "checked": {"of": "teacher", "m": "Checked by:", "f": "Checked by:"},
+    "student_word": {"of": "student", "m": "Student:", "f": "Student:", "pl": "Students:"},
+    "teacher_word": {"of": "teacher", "m": "Teacher:", "f": "Teacher:"},
+}
+_IT_WORDS = {
+    "student_word": {"of": "student", "m": "Studente:", "f": "Studentessa:", "pl": "Studenti:"},
+    "teacher_word": {"of": "teacher", "m": "Docente:", "f": "Docente:"},
+}
+_IT_SCHOOL_WORDS = {
+    "student_word": {"of": "student", "m": "Alunno:", "f": "Alunna:", "pl": "Alunni:"},
+    "teacher_word": {"of": "teacher", "m": "Docente:", "f": "Docente:"},
+}
+
+# Kind labels on the title page
+_KIND_LABEL = {
+    "en": {"lab": "LABORATORY REPORT", "essay": "ESSAY", "school_lab": "Laboratory work",
+           "school_essay": "ESSAY"},
+    "it": {"lab": "RELAZIONE DI LABORATORIO", "essay": "TESINA", "school_lab": "Relazione di laboratorio",
+           "school_essay": "TESINA"},
+}
+_APA_KIND = {"en": {"lab": "Laboratory Report", "essay": "Essay"},
+             "it": {"lab": "Relazione di laboratorio", "essay": "Tesina"}}
+
+
+def _dstu_en():
+    """ДСТУ layout, English words: English-taught programmes at Ukrainian universities."""
+    uni = dict(level="university", words=_EN_UNI_WORDS)
+    school = dict(level="school", words=_EN_SCHOOL_WORDS)
+    return {
+        "university_lab": {**uni, "name": "University / college — laboratory work (DSTU, English)", "kind": "lab",
+            "title_page": [
+                {"t": "line", "text": "{ministry}", "optional": True},
+                {"t": "line", "text": "{institution}"},
+                {"t": "blank", "n": 1},
+                {"t": "line", "text": "{department_of}", "optional": True},
+                {"t": "blank", "n": 4},
+                {"t": "line", "text": "Discipline “{discipline}”"},
+                {"t": "line", "text": "{title}"},
+                {"t": "blank", "n": 5},
+                {"t": "columns",
+                 "left": ["{did}", {"text": "student of group {group}", "optional": True}, "{students}"],
+                 "right": ["{took}", "{teacher}"]},
+                {"t": "push"},
+                {"t": "line", "text": "{city_dash_year}"},
+            ]},
+        "university_essay": {**uni, "name": "University / college — essay (DSTU, English)", "kind": "essay",
+            "title_page": [
+                {"t": "line", "text": "{ministry}", "optional": True},
+                {"t": "line", "text": "{institution}"},
+                {"t": "blank", "n": 2},
+                {"t": "field", "label": "Faculty", "value": "{faculty}", "optional": True},
+                {"t": "field", "label": "Department", "value": "{department}", "optional": True},
+                {"t": "blank", "n": 3},
+                {"t": "line", "text": "ESSAY", "size": 16, "bold": True},
+                {"t": "blank", "n": 1},
+                {"t": "field", "label": "on the topic:", "value": "{title}", "hint": "(topic of the essay)"},
+                {"t": "blank", "n": 1},
+                {"t": "field", "label": "", "value": "{discipline}", "hint": "(discipline)"},
+                {"t": "blank", "n": 2},
+                {"t": "field", "label": "{did_lc}", "value": "{work_date}   group {group}   {student}",
+                 "hint": "(date, group, surname, initials)", "repeat": "students"},
+                {"t": "blank", "n": 1},
+                {"t": "field", "label": "{checked}", "value": "{teacher_position} {teacher}",
+                 "hint": "(position, surname, initials)"},
+                {"t": "push"},
+                {"t": "line", "text": "{city_comma_year}"},
+            ]},
+        "university_course": {**uni, "name": "University / college — course work (DSTU, English)", "kind": "course",
+            "title_page": [
+                {"t": "line", "text": "{ministry}", "optional": True},
+                {"t": "line", "text": "{institution}"},
+                {"t": "blank", "n": 1},
+                {"t": "field", "label": "Faculty", "value": "{faculty}", "optional": True},
+                {"t": "field", "label": "Department", "value": "{department}", "optional": True},
+                {"t": "blank", "n": 3},
+                {"t": "line", "text": "{course_title}", "bold": True},
+                {"t": "line", "text": "EXPLANATORY NOTE", "bold": True},
+                {"t": "field", "label": "", "value": "{doc_code}", "hint": "(document code, if required)",
+                 "optional": True},
+                {"t": "blank", "n": 1},
+                {"t": "field", "label": "", "value": "{title}", "hint": "{topic_hint}"},
+                {"t": "blank", "n": 1},
+                {"t": "field", "label": "", "value": "{discipline}", "hint": "(discipline)"},
+                {"t": "blank", "n": 2},
+                {"t": "field", "label": "Supervisor", "value": "{supervisor}",
+                 "hint": "(signature, date, position, surname, initials)", "repeat": "teachers", "repeat_label": True},
+                {"t": "blank", "n": 1},
+                {"t": "field", "label": "Student", "value": "{group}   {student}",
+                 "hint": "(group, signature, date, surname, initials)", "repeat": "students", "repeat_label": True},
+                {"t": "push"},
+                {"t": "line", "text": "{city_comma_year}"},
+            ]},
+        "school_lab": {**school, "name": "School — laboratory work (DSTU, English)", "kind": "lab",
+            "title_page": [
+                {"t": "line", "text": "{ministry}", "optional": True},
+                {"t": "line", "text": "{institution}"},
+                {"t": "blank", "n": 6},
+                {"t": "line", "text": "{title}", "bold": True},
+                {"t": "line", "text": "in {discipline}"},
+                {"t": "blank", "n": 6},
+                {"t": "columns", "left": [],
+                 "right": ["{did}", {"text": "{pupil} {group}", "optional": True}, "{students}",
+                           "", "{checked}", {"text": "{teacher_position}", "optional": True}, "{teacher}"]},
+                {"t": "push"},
+                {"t": "line", "text": "{city_dash_year}"},
+            ]},
+        "school_essay": {**school, "name": "School — essay (DSTU, English)", "kind": "essay",
+            "title_page": [
+                {"t": "line", "text": "{ministry}", "optional": True},
+                {"t": "line", "text": "{institution}"},
+                {"t": "blank", "n": 6},
+                {"t": "line", "text": "ESSAY", "size": 16, "bold": True},
+                {"t": "line", "text": "in {discipline}"},
+                {"t": "line", "text": "on the topic “{title}”"},
+                {"t": "blank", "n": 6},
+                {"t": "columns", "left": [],
+                 "right": ["{did}", {"text": "{pupil} {group}", "optional": True}, "{students}",
+                           "", "{checked}", {"text": "{teacher_position}", "optional": True}, "{teacher}"]},
+                {"t": "push"},
+                {"t": "line", "text": "{city_dash_year}"},
+            ]},
+    }
+
+
+def _frontespizio(lang):
+    """Italian title page (frontespizio): institution on top, the work in the middle, docente and
+    studente below, the academic year at the bottom. Italian or English words."""
+    italian = lang == "it"
+    labels = _KIND_LABEL[lang]
+    course = "Corso di {discipline}" if italian else "Course: {discipline}"
+    id_line = "Matricola {group}" if italian else "Student ID {group}"
+    year = "Anno Accademico {academic_year}" if italian else "Academic Year {academic_year}"
+    school_year = "Anno scolastico {academic_year}" if italian else "School year {academic_year}"
+    words = _IT_WORDS if italian else _EN_UNI_WORDS
+
+    def uni(kind, label):
+        return {"name": f"Frontespizio — {kind}", "level": "university", "kind": kind, "words": words,
+                "title_page": [
+                    {"t": "line", "text": "{institution}", "size": 16, "bold": True},
+                    {"t": "line", "text": "{faculty}", "optional": True},
+                    {"t": "line", "text": "{department}", "optional": True},
+                    {"t": "blank", "n": 4},
+                    {"t": "line", "text": course},
+                    {"t": "blank", "n": 2},
+                    {"t": "line", "text": label, "bold": True},
+                    {"t": "line", "text": "{title}", "size": 16, "bold": True},
+                    {"t": "blank", "n": 5},
+                    {"t": "columns",
+                     "left": ["{teacher_word}", {"text": "{teacher_position}", "optional": True}, "{teacher}"],
+                     "right": ["{student_word}", "{students}", {"text": id_line, "optional": True}]},
+                    {"t": "push"},
+                    {"t": "line", "text": year},
+                ]}
+
+    def school(kind, label):
+        return {"name": f"Frontespizio — scuola, {kind}", "level": "school", "kind": kind,
+                "words": _IT_SCHOOL_WORDS if italian else _EN_SCHOOL_WORDS,
+                "title_page": [
+                    {"t": "line", "text": "{institution}", "size": 16, "bold": True},
+                    {"t": "blank", "n": 5},
+                    {"t": "line", "text": label, "bold": True},
+                    {"t": "line", "text": "{title}", "size": 16, "bold": True},
+                    {"t": "line", "text": "Materia: {discipline}" if italian else "Subject: {discipline}"},
+                    {"t": "blank", "n": 5},
+                    {"t": "columns",
+                     "left": ["{teacher_word}", "{teacher}"],
+                     "right": ["{student_word}", "{students}",
+                               {"text": "Classe {group}" if italian else "Form {group}", "optional": True}]},
+                    {"t": "push"},
+                    {"t": "line", "text": school_year},
+                ]}
+
+    return {
+        "university_lab": uni("lab", labels["lab"]),
+        "university_essay": uni("essay", labels["essay"]),
+        "university_course": uni("course", "{course_title}"),
+        "school_lab": school("lab", labels["school_lab"]),
+        "school_essay": school("essay", labels["school_essay"]),
+    }
+
+
+def _apa(lang):
+    """APA-style student title page: everything centred in the upper half — title, author(s),
+    department and institution, course, instructor, date."""
+    italian = lang == "it"
+    kinds = _APA_KIND[lang]
+
+    def page(level, kind, label):
+        return {"name": f"APA — {level}, {kind}", "level": level, "kind": kind,
+                "words": _IT_WORDS if italian else _EN_UNI_WORDS,
+                "title_page": [
+                    {"t": "blank", "n": 3},
+                    {"t": "line", "text": "{title}", "bold": True},
+                    {"t": "line", "text": label},
+                    {"t": "blank", "n": 1},
+                    {"t": "line", "text": "{students}"},
+                    {"t": "line", "text": "{department}", "optional": True},
+                    {"t": "line", "text": "{institution}"},
+                    {"t": "line", "text": "{discipline}"},
+                    {"t": "line", "text": "{teacher_position} {teacher}", "optional": True},
+                    {"t": "line", "text": "{date_line}"},
+                ]}
+
+    return {
+        "university_lab": page("university", "lab", kinds["lab"]),
+        "university_essay": page("university", "essay", kinds["essay"]),
+        "university_course": page("university", "course", "{course_label}"),
+        "school_lab": page("school", "lab", kinds["lab"]),
+        "school_essay": page("school", "essay", kinds["essay"]),
+    }
+
+
+# "<prefix><level>_<kind>": the Ukrainian ДСТУ set has no prefix
+_SETS = {"dstu_en_": _dstu_en(), "it_it_": _frontespizio("it"), "it_en_": _frontespizio("en"),
+         "intl_en_": _apa("en"), "intl_it_": _apa("it")}
+for _prefix, _templates in _SETS.items():
+    for _tid, _tpl in _templates.items():
+        TEMPLATES[_prefix + _tid] = _tpl
+
+
+def template_prefix(language: str, standard: str) -> str:
+    if standard == "dstu":
+        return "" if language == "uk" else "dstu_en_"
+    if standard == "it":
+        return "it_it_" if language in ("it", "uk") else "it_en_"
+    return "intl_it_" if language == "it" else "intl_en_"
+
+
 # Suggestions for the "institution" field; it stays free text
 INSTITUTIONS = [
     ("Харківський національний університет радіоелектроніки", "Харків"),
@@ -181,20 +429,58 @@ INSTITUTIONS = [
 ]
 
 
+# Italian universities for the "institution" field of an Italian-standard report
+INSTITUTIONS_IT = [
+    ("Politecnico di Milano", "Milano"),
+    ("Università degli Studi di Milano", "Milano"),
+    ("Università Commerciale Luigi Bocconi", "Milano"),
+    ("Università degli Studi di Milano-Bicocca", "Milano"),
+    ("Politecnico di Torino", "Torino"),
+    ("Università degli Studi di Torino", "Torino"),
+    ("Alma Mater Studiorum – Università di Bologna", "Bologna"),
+    ("Sapienza Università di Roma", "Roma"),
+    ("Università degli Studi di Roma Tor Vergata", "Roma"),
+    ("Università degli Studi Roma Tre", "Roma"),
+    ("Università degli Studi di Padova", "Padova"),
+    ("Università degli Studi di Firenze", "Firenze"),
+    ("Università di Pisa", "Pisa"),
+    ("Università degli Studi di Napoli Federico II", "Napoli"),
+    ("Università degli Studi di Genova", "Genova"),
+    ("Università degli Studi di Trento", "Trento"),
+    ("Università Ca' Foscari Venezia", "Venezia"),
+    ("Università degli Studi di Verona", "Verona"),
+    ("Università degli Studi di Pavia", "Pavia"),
+    ("Università degli Studi di Bari Aldo Moro", "Bari"),
+    ("Università degli Studi di Palermo", "Palermo"),
+    ("Università degli Studi di Catania", "Catania"),
+]
+
+
 def template_id(report) -> str:
+    loc = doc_locale.of_report(report)
+    prefix = template_prefix(loc.language, loc.standard)
     level = getattr(report, "level", "university") or "university"
     kind = getattr(report, "kind", "lab") or "lab"
-    tid = f"{level}_{kind}"
-    return tid if tid in TEMPLATES else f"university_{kind}"
+    tid = f"{prefix}{level}_{kind}"
+    return tid if tid in TEMPLATES else f"{prefix}university_{kind}"
 
 
 def public_templates() -> dict:
     """What GET /templates returns to the browser."""
     return {
         "templates": {tid: {k: v for k, v in tpl.items()} for tid, tpl in TEMPLATES.items()},
+        "template_prefix": {std: {lang: template_prefix(lang, std) for lang in doc_locale.LANGUAGES}
+                            for std in doc_locale.STANDARDS},
         "fields": list(FIELDS),
         "institutions": [{"name": n, "city": c} for n, c in INSTITUTIONS],
+        "institutions_by_standard": {
+            "dstu": [{"name": n, "city": c} for n, c in INSTITUTIONS],
+            "it": [{"name": n, "city": c} for n, c in INSTITUTIONS_IT],
+            "intl": [],
+        },
         "ministry_default": MINISTRY_UA,
+        "ministry_by_language": MINISTRY,
+        "locales": doc_locale.public_locales(),
     }
 
 
@@ -210,6 +496,27 @@ def _year(report) -> str:
     return digits if digits.isdigit() else str(datetime.now().year)
 
 
+def department_of(department: str) -> str:
+    department = (department or "").strip()
+    if not department or department.lower().startswith(("department", "dept")):
+        return department
+    return f"Department of {department}"
+
+
+def academic_year(work_date: str) -> str:
+    """"2025/2026": from September a new academic year starts. A bare year counts as its spring."""
+    text = (work_date or "").strip()
+    found = re.search(r"(\d{4})", text)
+    year = int(found.group(1)) if found else datetime.now().year
+    month = None
+    m = re.match(r"^\s*\d{1,2}[./-](\d{1,2})[./-]\d{4}", text) or re.match(r"^\s*\d{4}-(\d{1,2})", text)
+    if m:
+        month = int(m.group(1))
+    elif not found:
+        month = datetime.now().month
+    return f"{year}/{year + 1}" if month and month >= 9 else f"{year - 1}/{year}"
+
+
 def _variables(report, template) -> dict:
     names = student_names(report)
     values = {f: (getattr(report, f, "") or "").strip() for f in FIELDS}
@@ -221,7 +528,13 @@ def _variables(report, template) -> dict:
         city_dash_year=f"{city} – {year}" if city else year,
         city_year_r=f"{city} {year} р." if city else f"{year} р.",
         city_year=f"{city} {year}" if city else year,
+        city_comma_year=f"{city}, {year}" if city else year,
+        academic_year=academic_year(values["work_date"]),
+        date_line=values["work_date"] or year,
+        # "Department of Software Engineering", or the field as typed if it already says so
+        department_of=department_of(values["department"]),
         course_title=words["title"],
+        course_label=words["title"].capitalize(),      # APA: "Course project", not capitals
         topic_hint=words["topic_hint"],
         doc_code=report_meta_value(report, "doc_code"),
     )
@@ -262,6 +575,8 @@ def resolve_title_page(report) -> list[dict]:
     names = student_names(report) or [""]
     repeats = {"students": ("student", names), "teachers": ("supervisor", supervisors(report) or [""])}
 
+    font_pt = doc_locale.of_report(report).layout.font_pt
+
     def lines(items):
         out = []
         for item in items:
@@ -280,11 +595,16 @@ def resolve_title_page(report) -> list[dict]:
     for el in template["title_page"]:
         kind = el["t"]
         if kind == "line":
+            size = el.get("size", font_pt)
+            if el["text"] == "{students}":  # one line per author (APA)
+                resolved += [{"t": "line", "text": name, "align": el.get("align", "center"), "size": size,
+                              "bold": el.get("bold", False)} for name in names]
+                continue
             text, found = _fill(el["text"], values)
             if el.get("optional") and not found:
                 continue
             resolved.append({"t": "line", "text": text, "align": el.get("align", "center"),
-                             "size": el.get("size", 14), "bold": el.get("bold", False)})
+                             "size": size, "bold": el.get("bold", False)})
         elif kind == "field":
             if el.get("optional") and not _fill(el["value"], values)[1]:
                 continue

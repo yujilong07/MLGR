@@ -11,6 +11,10 @@ class Report(SQLModel,table = True):
     kind: str = Field(default="lab", max_length=8)
     # "university" (also college) or "school" — picks the title page template (services/templates.py)
     level: str = Field(default="university", max_length=16)
+    # what the document is written in (uk / en / it) and how it is laid out (dstu / it / intl);
+    # see services/locale.py
+    language: str = Field(default="uk", max_length=2)
+    standard: str = Field(default="dstu", max_length=8)
     title :str
     discipline: str
     teacher : str

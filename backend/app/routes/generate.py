@@ -57,7 +57,7 @@ def stream_conclusion_endpoint(
     images = session.exec(select(ReportImage).where(ReportImage.report_id == id)).all()
     snapshot = SimpleNamespace(
         kind=report.kind, level=report.level, title=report.title, discipline=report.discipline, goal=report.goal,
-        introduction=report.introduction, sections=report.sections,
+        introduction=report.introduction, sections=report.sections, language=report.language,
         images=[img for img in images if img.section_path != "u"],
     )
     full_context = build_report_context(snapshot, limit=None)
@@ -102,7 +102,8 @@ def stream_conclusion_endpoint(
             else:
                 report_context = build_report_context(snapshot)
 
-            tokens = stream_conclusion(report_context)
+            tokens = stream_conclusion(report_context, language=report.language) if report.language != "uk" \
+                else stream_conclusion(report_context)
             # Pull tokens one by one in a thread so they reach the browser as they arrive
             while (chunk := await loop.run_in_executor(None, next, tokens, None)) is not None:
                 full_text += chunk
@@ -144,15 +145,16 @@ def generate_introduction_endpoint(
         # The intro of an essay / a course work is written from the topic and what the sections cover
         essay_context = build_report_context(SimpleNamespace(
             kind=report.kind, level=report.level, title=report.title, discipline=report.discipline, goal="",
-            introduction=None, sections=report.sections, images=[],
+            introduction=None, sections=report.sections, images=[], language=report.language,
         ), limit=6000)
     source = essay_context or report.goal or ""
-    cache_key = "introduction:" + hashlib.md5(f"{report.kind}|{source}".encode()).hexdigest()
+    cache_key = "introduction:" + hashlib.md5(f"{report.kind}|{report.language}|{source}".encode()).hexdigest()
     cached = get_cached(cache_key)
     if cached:
         return {"introduction": cached}
 
-    text = generate_introduction(report.goal, essay_context)
+    text = (generate_introduction(report.goal, essay_context, language=report.language) if report.language != "uk"
+            else generate_introduction(report.goal, essay_context))
     set_cached(cache_key, text, ttl=86400)
     return {"introduction": text}
 
@@ -170,6 +172,8 @@ def improve_section_endpoint(
     if not report:
         raise HTTPException(status_code=404, detail="Not found")
 
+    if report.language != "uk":
+        return {"improved_text": improve_section_text(body.text, language=report.language)}
     return {"improved_text": improve_section_text(body.text)}
 
 
