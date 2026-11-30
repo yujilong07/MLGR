@@ -1,32 +1,131 @@
-# MLGR — Lab Report Generator
+<div align="center">
 
-**MLGR** is a web application for students of any Ukrainian university or college — and for school pupils — that turns raw notes into a properly formatted lab report or essay (`.docx`, PDF or LaTeX) in seconds, with AI writing the parts you hate most.
+<img src="docs/assets/logo.svg" width="104" alt="MLGR logo">
+
+# MLGR
+
+**Лабораторні, реферати й курсові за ДСТУ 3008:2015 — за хвилини, а не за вечір.**
+
+Write the content; MLGR builds a properly formatted `.docx`, PDF or LaTeX document,
+and AI drafts the introduction and the conclusion from your own work.
+
+[![CI](https://github.com/yujilong07/MLGR/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/yujilong07/MLGR/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](backend/requirements.txt)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.165-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Neon-4169E1?logo=postgresql&logoColor=white)](https://neon.tech)
+[![Redis](https://img.shields.io/badge/Redis-queue_&_limits-DC382D?logo=redis&logoColor=white)](https://redis.io)
+[![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](Dockerfile)
+[![Security policy](https://img.shields.io/badge/security-policy-2563eb)](SECURITY.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-0a0a0b)](LICENSE)
+
+[Features](#features) · [Demo](#demo) · [Quick start](#quick-start) · [Architecture](#architecture) · [Configuration](#configuration) · [Contributing](#contributing) · [Security](SECURITY.md)
+
+<br>
+
+<img src="docs/assets/demo-landing.gif" width="900" alt="MLGR landing page">
+
+</div>
 
 ---
 
-## What it does
+## Features
 
-You fill in the basics — discipline, teacher, group, goal, and your section notes — and MLGR handles the rest:
+<table>
+<tr>
+<td width="50%" valign="top">
 
-- **AI-written introduction** — one click generates a full introduction based on your stated goal.
-- **AI section improvement** — paste rough text into any section and get a polished, academic-sounding version back.
-- **AI-streamed conclusion** — the conclusion writes itself in real time as you watch, token by token.
-- **One-click `.docx` export** — generates a Word document formatted to ДСТУ 3008:2015 (Times New Roman 14pt, 1.5 spacing, correct margins, heading hierarchy, table of contents, title page, listings, formulas and image captions).
-- **Title page templates** — university / college and school templates for lab reports and essays (`backend/app/services/templates.py`); the institution, city and the rest come from the report or from the user's saved profile ("Мої дані").
-- **Image uploads** — attach screenshots or diagrams to specific sections; they appear in the document with proper numbered captions.
-- **Report dashboard** — all your reports in one place with search and quick download.
-- **Disciplines view** — reports grouped by discipline, so finding last semester's OS lab doesn't mean scrolling through everything.
+### 📝 Three kinds of work
+- **Лабораторна / практична** with the purpose of the work, steps and results
+- **Реферат** with an introduction and local numbering
+- **Курсова робота / проєкт** with a task sheet, calendar plan, abbreviations, three heading levels and appendices А, Б, В…
+- Title pages for **27 universities and colleges** and for **schools**, filled from your saved profile
+
+</td>
+<td width="50%" valign="top">
+
+### ✍️ An editor made for reports
+- Text, code, formulas and tables in **any order** inside a section
+- Inline math `$…$`, a formula toolbar, and **Python → LaTeX** (latexify, the code is never run)
+- Paste a table straight from **Excel / Google Sheets**
+- Screenshots with captions, order and a lightbox, stored safely in the database
+- **LaTeX mode**: edit the whole work as LaTeX source, switch back any time
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🤖 AI that reads your work
+- **Introduction**: relevance, aim and tasks, written from your sections
+- **Conclusion**: streamed live, written from the whole report; long works are summarised part by part first
+- Never invents facts, numbers or sources that are not in your work
+- Groq `gpt-oss-120b`, with a fallback model and caching
+
+</td>
+<td valign="top">
+
+### 📄 Documents that pass the norm control
+- **DOCX** with a real table of contents: page numbers come from the actual PDF layout
+- **PDF** preview rendered on the server
+- **LaTeX** export as a `.zip` ready for Overleaf
+- Times New Roman 14, 1.5 spacing, margins, numbered figures / tables / formulas / listings, all per ДСТУ 3008:2015
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 👀 See it as you write
+- A **live A4 page** next to the form follows the field you are editing
+- The **document window** works like an online Word: edit the text right on the pages
+- An optional **guided tour** for first-time users
+
+</td>
+<td valign="top">
+
+### 🛡️ Built to run in production
+- Build queue with limited concurrency and a place-in-queue indicator
+- Stateless web service: scale it out behind a load balancer
+- Strict CSP, rate limits, quotas, size limits: see [SECURITY.md](SECURITY.md)
+- 170+ tests and CI on every push
+
+</td>
+</tr>
+</table>
 
 ---
 
-## Getting started
+## Demo
 
-You need [Docker](https://docs.docker.com/get-docker/) and [Docker Compose](https://docs.docker.com/compose/install/).
+<div align="center">
 
-**1. Clone and configure**
+**Write a section: formulas render as you type, and the page on the right follows**
+
+<img src="docs/assets/demo-editor.gif" width="900" alt="Editor with live preview">
+
+<br><br>
+
+**The conclusion is written from your report, word by word**
+
+<img src="docs/assets/demo-conclusion.gif" width="900" alt="AI conclusion streaming">
+
+<br><br>
+
+**The document window: edit on the pages, then check the real PDF**
+
+<img src="docs/assets/demo-document.gif" width="900" alt="Document window and PDF preview">
+
+</div>
+
+---
+
+## Quick start
+
+You need [Docker](https://docs.docker.com/get-docker/) with Docker Compose and a free
+[Groq API key](https://console.groq.com).
 
 ```bash
-git clone <repo-url>
+git clone git@github.com:yujilong07/MLGR.git
 cd MLGR
 ```
 
@@ -34,97 +133,139 @@ Create `backend/.env`:
 
 ```env
 DATABASE_URL=postgresql://postgres:postgres@postgres:5432/lab_report_db
-SECRET_KEY=your-secret-key-here
-GROQ_API_KEY=your-groq-api-key
 REDIS_URL=redis://redis:6379
+SECRET_KEY=change-me          # openssl rand -hex 32
+GROQ_API_KEY=your-groq-api-key
 ```
-
-Get a free Groq API key at [console.groq.com](https://console.groq.com).
-
-**2. Start**
 
 ```bash
 docker compose up --build
 ```
 
-**3. Open**
-
-| Service   | URL                        |
-|-----------|----------------------------|
-| Frontend  | http://localhost:3000      |
-| API docs  | http://localhost:8000/docs |
-
-Register an account and start writing reports.
-
----
-
-## The document it produces
-
-Every exported `.docx` includes:
-
-- Title page with university header, discipline, group, teacher, and student name
-- Auto-generated table of contents
-- **Мета роботи** section
-- Numbered sections with text, code listings (Courier New 12pt), and inline images
-- **Висновки** section
-- All formatted to ДСТУ 3008:2015
-
----
-
-## AI features in detail
-
-| Feature | How to trigger |
+| Service | URL |
 |---|---|
-| Generate introduction | Click **Згенерувати вступ** in the editor |
-| Improve section text | Write rough text → click **Покращити** next to the section |
-| Stream conclusion | Click **Згенерувати висновок** — text streams live |
+| App | http://localhost:3000 |
+| API docs | http://localhost:8000/docs |
 
-AI responses are cached, so re-generating the same content is instant.
+### Tests
 
----
-
-## Limits
-
-- AI endpoints: 10 requests / minute per user
-- Document builds: 20 requests / minute per user, one build per report at a time
-- Login attempts: 5 requests / minute per IP
-
-Counters are kept in Redis, so they hold across workers and instances.
+```bash
+cd backend
+python -m venv venv && . venv/bin/activate
+pip install -r requirements.txt
+pytest
+```
 
 ---
 
-## Running under load
+## Architecture
+
+```mermaid
+flowchart LR
+    B["🌐 Browser<br/>vanilla JS · KaTeX · pdf.js"] -->|"HTTPS /api"| W["⚡ FastAPI<br/>uvicorn"]
+    W --> DB[("🐘 PostgreSQL<br/>reports · images · built files")]
+    W --> R[("🧰 Redis<br/>build queue · rate limits · cache")]
+    W -->|"no worker: in-process pool"| G["📄 Document builder<br/>python-docx · WeasyPrint"]
+    R -. "Celery worker (optional)" .-> G
+    G --> DB
+    W --> AI["🤖 Groq API"]
+```
+
+| Layer | Technology |
+|---|---|
+| Frontend | Vanilla JS, HTML, CSS · KaTeX · pdf.js |
+| API | FastAPI · SQLModel · Alembic · slowapi |
+| Documents | python-docx (OMML equations) · WeasyPrint · latex2mathml · ziamath · latexify-py |
+| Jobs | in-process pool or Celery · Redis |
+| Data | PostgreSQL (Neon) · Redis |
+| AI | Groq (OpenAI-compatible API) |
+| Deploy | Docker · Render (single service) or Docker Compose + Caddy |
+
+### Project structure
+
+```
+MLGR/
+├── backend/
+│   ├── app/
+│   │   ├── routes/        # auth, reports, generation, LaTeX, uploads
+│   │   ├── services/      # docx / pdf / LaTeX builders, AI, build queue, templates
+│   │   ├── models/        # SQLModel tables
+│   │   ├── schemas/       # request / response models with size limits
+│   │   ├── security.py    # CSP and security headers, request size limit, client IP
+│   │   └── main.py
+│   ├── migrations/        # Alembic
+│   └── tests/
+├── frontend/              # landing, auth, dashboard, editor
+├── deploy/                # Caddyfile, .env example for a VPS
+├── docs/assets/           # logo, demo GIFs
+├── Dockerfile             # Render: API + frontend in one container
+├── docker-compose.yml     # local development
+└── docker-compose.prod.yml
+```
+
+---
+
+## Configuration
 
 The web service keeps no state of its own: build jobs live in Redis, built `.docx` / `.pdf`
-files and images live in the database (the local disk is only a cache). It can run as several
-instances behind a load balancer.
-
-A build takes several CPU seconds and 0.1–0.3 GB of RAM, so builds are queued. The editor
-shows the user's place in the queue.
+files and images live in the database (the local disk is only a cache), so it can run as
+several instances behind a load balancer. A build takes several CPU seconds and 0.1–0.3 GB
+of RAM, so builds are queued and the editor shows the user's place in the queue.
 
 | Variable | Default | What it does |
 |---|---|---|
 | `GENERATION_CONCURRENCY` | `2` | Builds running at once per web process (when there is no Celery worker) |
 | `GENERATION_MAX_QUEUE` | `40` | Queued builds before `/generate` answers 503 |
-| `GENERATED_TTL_HOURS` | `24` | How long built files stay in the database |
-| `WEB_CONCURRENCY` | `1` | uvicorn worker processes (read by uvicorn itself) |
+| `GENERATED_TTL_HOURS` | `24` | How long built files stay in the database (they are rebuilt before every download) |
+| `WEB_CONCURRENCY` | `1` | uvicorn worker processes |
 | `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | `10` / `10` | Database connections per process |
 | `RATE_LIMIT_STORAGE_URI` | `REDIS_URL` | `memory://` keeps rate limits per process |
-| `GROQ_FALLBACK_MODEL` | `openai/gpt-oss-20b` | Used when the main model hits its Groq limit; empty disables it |
+| `GROQ_MODEL` / `GROQ_FALLBACK_MODEL` | `openai/gpt-oss-120b` / `openai/gpt-oss-20b` | The fallback is used when the main model hits its Groq limit |
 | `AI_MAX_RETRIES` / `AI_TIMEOUT_SECONDS` | `3` / `120` | Retries on 429 / 5xx, request timeout |
 
-- **One service, no worker** (`CELERY_TASK_ALWAYS_EAGER=true`, the root `Dockerfile`):
+Security settings (client IP header, CORS, quotas, size limits) are listed in
+[SECURITY.md](SECURITY.md#settings).
+
+<details>
+<summary><b>Deployment notes</b></summary>
+
+- **One service, no worker** (`CELERY_TASK_ALWAYS_EAGER=true`, the root `Dockerfile`, Render):
   builds run inside the web process, `GENERATION_CONCURRENCY` at a time. Keep it at 1–2 on 512 MB.
 - **With a worker** (`docker-compose.prod.yml`): builds go to Celery, and the worker's
   `--concurrency` sets how many run at once.
 - **Several processes or instances**: point `DATABASE_URL` at Neon's pooled host
   (`…-pooler.…neon.tech`). Every process opens up to `DB_POOL_SIZE + DB_MAX_OVERFLOW` connections.
-- `/health` touches neither the database nor Redis, so an uptime pinger can hit it to keep a
-  free Render service awake without waking Neon. `/health/ready` checks both and is meant for
-  a load balancer or Kubernetes.
+- `/health` touches neither the database nor Redis, so an uptime pinger can keep a free Render
+  service awake without waking Neon. `/health/ready` checks both, for a load balancer or Kubernetes.
+- Migrations run on start (`alembic upgrade head`).
+
+</details>
 
 ---
 
-## License
+## Contributing
 
-MIT
+```
+master            production: Render deploys every push
+ └── develop      integration: everything is tested together here
+      ├── feature/<name>   new features
+      ├── fix/<name>       bug fixes
+      └── docs/<name>      documentation
+```
+
+1. Branch off `develop`: `git switch -c feature/my-change develop`
+2. Open a pull request into `develop`; CI runs the tests on every push and pull request.
+3. When `develop` is stable, a pull request `develop → master` releases it.
+4. Urgent production fixes: a `fix/*` branch from `master`, merged into `master` and then into `develop`.
+
+Dependencies are pinned in [`backend/requirements.txt`](backend/requirements.txt), so CI and
+production install exactly the versions the tests ran with. Update them on purpose: upgrade a
+package, run the tests, pin the new version.
+
+---
+
+<div align="center">
+
+[MIT License](LICENSE) · made for students who would rather learn than fight with margins
+
+</div>
