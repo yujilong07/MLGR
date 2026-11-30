@@ -78,7 +78,7 @@ function toast(msg, type = 'ok') {
    HELPERS
 ═══════════════════════════════════════════════════════ */
 function fmtDate(iso) {
-  return new Date(iso).toLocaleDateString('uk-UA', { day: 'numeric', month: 'short', year: 'numeric' });
+  return new Date(iso).toLocaleDateString(window.i18n?.locale || 'uk-UA', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 function initials(email) { return (email || '?')[0].toUpperCase(); }
 const ICONS = {
@@ -172,6 +172,33 @@ const newFormulaBlock = () => ({ type: 'formula', latex: '' });
 const newTableBlock   = () => ({ type: 'table', caption: '', header: 1, rows: [['', '', ''], ['', '', '']] });
 // ДСТУ 3008:2015: appendices use the Ukrainian alphabet without Ґ, Є, З, І, Ї, Й, О, Ч, Ь
 const APPENDIX_LETTERS = 'АБВГДЕЖИКЛМНПРСТУФХЦШЩЮЯ';
+
+// Document locale (services/locale.py): the words follow the report's language, the layout its
+// formatting standard. Until GET /templates has answered: Ukrainian, ДСТУ.
+const DOC_UK = {
+  goal: 'Мета роботи', introduction: 'Вступ', conclusions: 'Висновки', contents: 'Зміст',
+  references: 'Перелік посилань', references_course: 'Перелік джерел посилання',
+  abbreviations: 'Скорочення та умовні познаки', appendix: 'Додаток', figure: 'Рисунок', table: 'Таблиця',
+  listing: 'Лістинг', section: 'Розділ', subsection: 'Підрозділ', item: 'Пункт', untitled: 'Без назви',
+  appendix_letters: APPENDIX_LETTERS,
+};
+const DSTU_LAYOUT = { font_pt: 14, caption_sep: ' – ', h1_upper: true, reference_format: '{n}. {text}' };
+const DEFAULT_STANDARD = { uk: 'dstu', en: 'intl', it: 'it' };
+const DATE_LOCALE = { uk: 'uk-UA', en: 'en-GB', it: 'it-IT' };
+
+function docLocale(doc = {}) {
+  const L = DOC_TPL?.locales;
+  const lang = DEFAULT_STANDARD[doc.language] ? doc.language : 'uk';
+  const std = ['dstu', 'it', 'intl'].includes(doc.standard) ? doc.standard : DEFAULT_STANDARD[lang];
+  const T = L?.text?.[lang] || DOC_UK;
+  const Y = L?.layouts?.[std] || DSTU_LAYOUT;
+  return {
+    lang, std, T, Y, ua: lang === 'uk' && std === 'dstu',
+    up: text => (Y.h1_upper ? String(text).toUpperCase() : String(text)),
+    cap: (kind, n, title) => `${T[kind]} ${n}${title ? Y.caption_sep + title : ''}`,
+    ref: (n, text) => Y.reference_format.replace('{n}', n).replace('{text}', text),
+  };
+}
 const newItem = withSubs => ({ title: '', blocks: [newTextBlock()], ...(withSubs ? { subsections: [] } : {}) });
 
 // Sections nest three levels deep (1, 1.1, 1.1.1); appendix: true marks ДОДАТОК А, Б, ...
@@ -353,19 +380,24 @@ const FIELD_PH = {
   teacher_position: 'посада', work_date: 'дата',
 };
 
-// Datalist with Ukrainian universities for the institution field (free text stays allowed)
-function institutionOptions() {
-  return (DOC_TPL?.institutions || []).map(i => `<option value="${esc(i.name)}">${esc(i.city)}</option>`).join('');
+// Datalist of institutions for the formatting standard (Ukrainian or Italian universities);
+// free text stays allowed
+function institutionOptions(standard = 'dstu') {
+  const list = DOC_TPL?.institutions_by_standard?.[standard] ?? (standard === 'dstu' ? DOC_TPL?.institutions : []) ?? [];
+  return list.map(i => `<option value="${esc(i.name)}">${esc(i.city)}</option>`).join('');
 }
-const cityOf = name => DOC_TPL?.institutions.find(i => i.name === name)?.city;
+const cityOf = name => Object.values(DOC_TPL?.institutions_by_standard || { dstu: DOC_TPL?.institutions || [] })
+  .flat().find(i => i.name === name)?.city;
 
 /**
  * The title page of `doc` from its template. editAttr(bind, ph, kind) gives the
  * attributes of an editable field (or plain ones in the read-only preview).
  */
 function titlePageHtml(doc, editAttr, editable) {
-  const tpl = DOC_TPL?.templates[`${doc.level || 'university'}_${doc.kind || 'lab'}`]
-           || DOC_TPL?.templates[`university_${doc.kind || 'lab'}`];
+  const loc = docLocale(doc);
+  const prefix = DOC_TPL?.template_prefix?.[loc.std]?.[loc.lang] ?? '';
+  const tpl = DOC_TPL?.templates[`${prefix}${doc.level || 'university'}_${doc.kind || 'lab'}`]
+           || DOC_TPL?.templates[`${prefix}university_${doc.kind || 'lab'}`];
   if (!tpl) return `<section class="dv-sheet dv-title"><p>${esc(doc.title)}</p></section>`;
 
   const names = docLines(doc.student_name);
@@ -383,8 +415,14 @@ function titlePageHtml(doc, editAttr, editable) {
     `<span class="dv-names dv-text" ${editAttr('doc|student_name', 'Прізвище І. Б. (кожен з нового рядка)', 'paras')}>${mathParas(doc.student_name)}</span>`;
   const teachersBlock = () =>
     `<span class="dv-names dv-text" ${editAttr('doc|teacher', 'посада Прізвище І. Б. (кожен з нового рядка)', 'paras')}>${mathParas(doc.teacher)}</span>`;
-  const cw = courseWords(doc.meta);
-  const computed = { course_title: cw.title, topic_hint: cw.topic_hint, doc_code: doc.meta?.doc_code || '' };
+  const cw = courseWords(doc.meta, loc.lang);
+  const dept = (doc.department || '').trim();
+  const computed = {
+    course_title: cw.title, topic_hint: cw.topic_hint, doc_code: doc.meta?.doc_code || '',
+    course_label: cw.title.charAt(0) + cw.title.slice(1).toLowerCase(),
+    academic_year: academicYear(doc.work_date), date_line: (doc.work_date || '').trim() || year,
+    department_of: !dept || /^(department|dept)/i.test(dept) ? dept : `Department of ${dept}`,
+  };
   const city = editable || doc.city ? field('city') : '';
 
   // Text with {placeholders} -> HTML; empty: whether all placeholders were empty
@@ -418,6 +456,9 @@ function titlePageHtml(doc, editAttr, editable) {
       } else if (key === 'city_year_r') {
         html += city ? `${city} ${year} р.` : `${year} р.`;
         empty = false;
+      } else if (key === 'city_comma_year') {
+        html += city ? `${city}, ${year}` : year;
+        empty = false;
       } else if (key === 'year') {
         html += year; empty = false;
       } else {
@@ -433,7 +474,7 @@ function titlePageHtml(doc, editAttr, editable) {
   const out = tpl.title_page.map(el => {
     if (el.t === 'line') {
       if (!visible(el, el.text)) return '';
-      const style = `text-align:${el.align || 'center'};font-size:${el.size || 14}pt;${el.bold ? 'font-weight:bold;' : ''}`;
+      const style = `text-align:${el.align || 'center'};font-size:${el.size || loc.Y.font_pt}pt;${el.bold ? 'font-weight:bold;' : ''}`;
       return `<p style="${style}">${fill(el.text).html || '&nbsp;'}</p>`;
     }
     if (el.t === 'blank') return '<p>&nbsp;</p>'.repeat(el.n);
@@ -454,11 +495,23 @@ function titlePageHtml(doc, editAttr, editable) {
     if (el.t === 'push') return '<div class="dv-push"></div>';
     return '';
   }).join('');
-  return `<section class="dv-sheet dv-title">${out}</section>`;
+  return `<section class="dv-sheet dv-title std-${loc.std}">${out}</section>`;
+}
+
+// "2025/2026": a new academic year starts in September; a bare year counts as its spring
+function academicYear(workDate) {
+  const text = (workDate || '').trim();
+  const y = text.match(/(\d{4})/);
+  const year = y ? Number(y[1]) : new Date().getFullYear();
+  const m = text.match(/^\s*\d{1,2}[./-](\d{1,2})[./-]\d{4}/) || text.match(/^\s*\d{4}-(\d{1,2})/);
+  const month = m ? Number(m[1]) : (y ? null : new Date().getMonth() + 1);
+  return month && month >= 9 ? `${year}/${year + 1}` : `${year - 1}/${year}`;
 }
 
 /* "Мої дані": defaults for every new report */
-const PROFILE_FIELDS = ['level', 'ministry', 'institution', 'city', 'faculty', 'department', 'group', 'student_name', 'student_gender'];
+const DOC_LANGUAGE_NAMES = { uk: 'Українська', en: 'English', it: 'Italiano' };
+const DOC_STANDARD_NAMES = { dstu: 'ДСТУ 3008:2015 (Україна)', it: 'Італія (університети)', intl: 'Міжнародне (APA)' };
+const PROFILE_FIELDS = ['level', 'language', 'standard', 'ministry', 'institution', 'city', 'faculty', 'department', 'group', 'student_name', 'student_gender'];
 let profileCache = null;
 
 async function loadProfile() {
@@ -480,6 +533,8 @@ async function openProfileModal() {
   const box = document.createElement('div');
   box.className = 'modal-wrap';
   const school = p.level === 'school';
+  const pfLang = DEFAULT_STANDARD[p.language] ? p.language : (DEFAULT_STANDARD[window.i18n?.lang] ? window.i18n.lang : 'uk');
+  const pfStd = p.standard || DEFAULT_STANDARD[pfLang];
   box.innerHTML = `
     <form class="modal card profile-modal" role="dialog" aria-modal="true" aria-label="Мої дані">
       <div class="panel-head"><h2 class="panel-title">Мої дані</h2>
@@ -490,9 +545,15 @@ async function openProfileModal() {
           <button type="button" data-v="university" class="${school ? '' : 'on'}">Університет / коледж</button>
           <button type="button" data-v="school" class="${school ? 'on' : ''}">Школа, ліцей, гімназія</button>
         </div>
+        <div class="form-row">
+          <div class="form-group"><label>Мова документів</label>
+            <select name="language">${['uk', 'en', 'it'].map(l => `<option value="${l}" ${l === pfLang ? 'selected' : ''}>${DOC_LANGUAGE_NAMES[l]}</option>`).join('')}</select></div>
+          <div class="form-group"><label>Оформлення</label>
+            <select name="standard">${['dstu', 'it', 'intl'].map(s => `<option value="${s}" ${s === pfStd ? 'selected' : ''}>${DOC_STANDARD_NAMES[s]}</option>`).join('')}</select></div>
+        </div>
         <div class="form-group"><label>Назва закладу</label>
           <input name="institution" list="pf-institutions" value="${esc(p.institution || '')}" placeholder="Харківський національний університет радіоелектроніки">
-          <datalist id="pf-institutions">${institutionOptions()}</datalist></div>
+          <datalist id="pf-institutions">${institutionOptions(pfStd)}</datalist></div>
         <div class="form-row">
           <div class="form-group"><label>Місто</label><input name="city" value="${esc(p.city || '')}" placeholder="Харків"></div>
           <div class="form-group"><label>${school ? 'Клас' : 'Група'}</label><input name="group" value="${esc(p.group || '')}" placeholder="${school ? '9-А' : 'КНТ-22-1'}"></div>
@@ -509,8 +570,8 @@ async function openProfileModal() {
               <button type="button" data-v="f" class="${p.student_gender === 'f' ? 'on' : ''}">Виконала</button>
             </div></div>
         </div>
-        <div class="form-group"><label>Рядок над назвою закладу <span class="text-muted">— можна очистити</span></label>
-          <input name="ministry" value="${esc(p.ministry ?? DOC_TPL?.ministry_default ?? '')}"></div>
+        <div class="form-group pf-ministry ${pfStd === 'dstu' ? '' : 'hidden'}"><label>Рядок над назвою закладу <span class="text-muted">— можна очистити</span></label>
+          <input name="ministry" value="${esc(p.ministry ?? (pfStd === 'dstu' ? ministryFor(pfLang) : ''))}"></div>
         <div class="flex gap-8" style="justify-content:flex-end">
           <button type="button" class="btn btn-ghost btn-sm" data-close>Скасувати</button>
           <button type="submit" class="btn btn-primary btn-sm">Зберегти</button>
@@ -535,6 +596,19 @@ async function openProfileModal() {
     }
   });
   form.institution.addEventListener('change', () => { if (!form.city.value) form.city.value = cityOf(form.institution.value) || ''; });
+  let pfPrevLang = pfLang;
+  // The ministry line and the institution suggestions belong to the formatting standard
+  const syncStandard = () => {
+    form.querySelector('.pf-ministry').classList.toggle('hidden', form.standard.value !== 'dstu');
+    form.querySelector('#pf-institutions').innerHTML = institutionOptions(form.standard.value);
+  };
+  form.language.addEventListener('change', () => {
+    if (form.standard.value === DEFAULT_STANDARD[pfPrevLang]) form.standard.value = DEFAULT_STANDARD[form.language.value];
+    if (form.ministry.value === ministryFor(pfPrevLang)) form.ministry.value = ministryFor(form.language.value);
+    pfPrevLang = form.language.value;
+    syncStandard();
+  });
+  form.standard.addEventListener('change', syncStandard);
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const values = Object.fromEntries(new FormData(form));
@@ -759,7 +833,7 @@ function renderDiscGrid() {
   grid.innerHTML = entries.map(([disc, reports]) => {
     const latest  = [...reports].sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
     const n       = reports.length;
-    const label   = n === 1 ? 'звіт' : n < 5 ? 'звіти' : 'звітів';
+    const label   = plural(n, 'звіт', 'звіти', 'звітів');
     return `
     <div class="card card-hover disc-card" data-disc="${esc(disc)}">
       <div class="dc-name">${esc(disc)}</div>
@@ -928,6 +1002,16 @@ async function downloadDocx(id) {
 let reportId     = null;
 let reportKind   = 'lab';                       // 'lab' | 'essay' (реферат)
 let reportLevel  = 'university';                // 'university' (also college) | 'school'
+let reportLanguage = 'uk';                      // document language: 'uk' | 'en' | 'it'
+let reportStandard = 'dstu';                    // formatting: 'dstu' | 'it' (Italia) | 'intl' (APA-like)
+const editorLocale = () => docLocale({ language: reportLanguage, standard: reportStandard });
+const editorLetters = () => editorLocale().T.appendix_letters;
+// \section*{...} names the LaTeX mode looks for: the document's language first (used for new ones)
+const TEX_NAMES = {
+  conclusions: ['Висновки', 'Висновок', 'Conclusions', 'Conclusion', 'Conclusioni', 'Conclusione'],
+  introduction: ['Вступ', 'Introduction', 'Introduzione'],
+};
+const texNames = key => [editorLocale().T[key], ...TEX_NAMES[key]];
 let editorMode   = 'form';                      // 'form' | 'latex'
 let sections     = [];
 let sse_conc     = null;
@@ -953,6 +1037,8 @@ async function initEditor() {
   await loadTemplates().catch(() => toast('Не вдалося завантажити шаблони титулок', 'err'));
   const list = document.getElementById('institution-list');
   if (list) list.innerHTML = institutionOptions();
+  document.getElementById('f-language')?.addEventListener('change', e => changeLanguage(e.target.value));
+  document.getElementById('f-standard')?.addEventListener('change', e => setDocLocale(reportLanguage, e.target.value));
   document.getElementById('f-institution')?.addEventListener('change', e => {
     const city = document.getElementById('f-city');
     if (city && !city.value) { city.value = cityOf(e.target.value) || ''; refreshLive(); }
@@ -995,7 +1081,7 @@ async function initEditor() {
   document.getElementById('f-student')?.addEventListener('input', updateStudentSeg);
   // In LaTeX mode the conclusion box writes into \section*{Висновки} of the source
   document.getElementById('ai-output')?.addEventListener('input', e => {
-    if (editorMode === 'latex') syncTexSection(['Висновки', 'Висновок'], e.target.value);
+    if (editorMode === 'latex') syncTexSection(texNames('conclusions'), e.target.value);
   });
 
   for (const secs of [document.getElementById('sections-container'), document.getElementById('appendix-container')]) {
@@ -1041,12 +1127,16 @@ async function initEditor() {
   if (reportId) {
     await loadReport(reportId);
   } else {
-    // A new report starts from "Мої дані"
+    // A new report starts from "Мої дані"; its language follows the interface unless set there
     const p = await loadProfile();
     const set = (id, value) => { const el = document.getElementById(id); if (el && value) el.value = value; };
     set('f-institution', p.institution); set('f-city', p.city); set('f-faculty', p.faculty);
     set('f-department', p.department); set('f-group', p.group); set('f-student', p.student_name);
-    document.getElementById('f-ministry').value = p.ministry ?? DOC_TPL?.ministry_default ?? '';
+    const uiLang = window.i18n?.lang;
+    const language = [params.get('lang'), p.language, uiLang].find(l => DEFAULT_STANDARD[l]) || 'uk';
+    const standard = p.language === language && p.standard ? p.standard : DEFAULT_STANDARD[language];
+    document.getElementById('f-ministry').value = p.ministry ?? ministryFor(language);
+    setDocLocale(language, standard, { quiet: true });
     if (p.student_gender) setGender('student', p.student_gender);
     updateStudentSeg();
     setLevel(params.get('level') || p.level || 'university', { quiet: true });
@@ -1057,6 +1147,38 @@ async function initEditor() {
   }
   // First time in the editor: offer the tour (it never starts by itself)
   setTimeout(offerTour, 1200);
+}
+
+function ministryFor(language) {
+  return DOC_TPL?.ministry_by_language?.[language] ?? DOC_TPL?.ministry_default ?? '';
+}
+
+// Document language and formatting standard; the form shows only what that standard uses
+function setDocLocale(language, standard, { quiet = false } = {}) {
+  reportLanguage = DEFAULT_STANDARD[language] ? language : 'uk';
+  reportStandard = ['dstu', 'it', 'intl'].includes(standard) ? standard : DEFAULT_STANDARD[reportLanguage];
+  const lang = document.getElementById('f-language');
+  const std = document.getElementById('f-standard');
+  if (lang) lang.value = reportLanguage;
+  if (std) std.value = reportStandard;
+  document.body.dataset.docStd = reportStandard;
+  document.body.dataset.docUa = reportLanguage === 'uk' && reportStandard === 'dstu' ? '1' : '';
+  const list = document.getElementById('institution-list');
+  const options = DOC_TPL?.institutions_by_standard?.[reportStandard];
+  if (list && options) list.innerHTML = options.map(i => `<option value="${esc(i.name)}">${esc(i.city)}</option>`).join('');
+  if (!quiet) {
+    renderSections();
+    updateReadiness();
+    refreshLive();
+  }
+}
+
+// A new language brings its own standard, unless the user picked another one before
+function changeLanguage(language) {
+  const ministry = document.getElementById('f-ministry');
+  if (ministry && (!ministry.value.trim() || ministry.value === ministryFor(reportLanguage))) ministry.value = ministryFor(language);
+  const standard = reportStandard === DEFAULT_STANDARD[reportLanguage] ? DEFAULT_STANDARD[language] : reportStandard;
+  setDocLocale(language, standard);
 }
 
 function setLevel(level, { quiet = false } = {}) {
@@ -1080,7 +1202,8 @@ async function rememberProfile() {
   setLoading(btn, true);
   try {
     await saveProfile({
-      level: reportLevel, ministry: v('f-ministry'), institution: v('f-institution'), city: v('f-city'),
+      level: reportLevel, language: reportLanguage, standard: reportStandard,
+      ministry: v('f-ministry'), institution: v('f-institution'), city: v('f-city'),
       faculty: v('f-faculty'), department: v('f-department'), group: v('f-group'),
       student_name: v('f-student'), student_gender: genders.student,
     });
@@ -1113,7 +1236,7 @@ function setKind(kind) {
   const teacher = document.getElementById('f-teacher');
   if (teacher) teacher.placeholder = kind === 'course' ? 'проф. Табакова І. С.' : 'Іваненко І. І.';
   const date = document.getElementById('f-date');
-  if (kind !== 'lab' && reportLevel === 'university' && date && !date.value) date.value = new Date().toLocaleDateString('uk-UA');
+  if (kind !== 'lab' && reportLevel === 'university' && date && !date.value) date.value = new Date().toLocaleDateString(DATE_LOCALE[reportLanguage]);
   if (kind === 'course') fillCourseCard();
   if (editorMode === 'latex' && tex.source) parseTexSoon();
   renderSections();
@@ -1148,7 +1271,7 @@ const refsList = () => (document.getElementById('f-refs')?.value || '').split('\
 function currentDoc() {
   const v = id => document.getElementById(id)?.value ?? '';
   return {
-    kind: reportKind, level: reportLevel,
+    kind: reportKind, level: reportLevel, language: reportLanguage, standard: reportStandard,
     ministry: v('f-ministry'), institution: v('f-institution'), city: v('f-city'),
     title: v('f-title'), discipline: v('f-discipline'), group: v('f-group'),
     faculty: v('f-faculty'), department: v('f-department'),
@@ -1236,6 +1359,7 @@ async function loadReport(id) {
     fillCourseCard();
     reportImages = imgs || [];
     setMode(r.editor_mode === 'latex' ? 'latex' : 'form');
+    setDocLocale(r.language || 'uk', r.standard || 'dstu', { quiet: true });
     setLevel(r.level, { quiet: true });
     setKind(KIND_TEXT[r.kind] ? r.kind : 'lab');
     if (editorMode === 'latex') {
@@ -1367,10 +1491,10 @@ function parentList(path) {
 }
 
 // "1", "2" for sections, "А", "Б" for appendices — by position in the array
-function sectionLabels(list = sections) {
+function sectionLabels(list = sections, letters = editorLetters()) {
   const labels = {};
   let n = 0, a = 0;
-  list.forEach((s, i) => { labels[i] = s.appendix ? APPENDIX_LETTERS[a++ % APPENDIX_LETTERS.length] : String(++n); });
+  list.forEach((s, i) => { labels[i] = s.appendix ? letters[a++ % letters.length] : String(++n); });
   return labels;
 }
 
@@ -2289,6 +2413,8 @@ function titlePayload() {
   return {
     kind:             reportKind,
     level:            reportLevel,
+    language:         reportLanguage,
+    standard:         reportStandard,
     ministry:         v('f-ministry'),
     institution:      v('f-institution'),
     city:             v('f-city'),
@@ -2354,7 +2480,7 @@ async function draftIntroduction() {
     const r = await req('POST', `/reports/${reportId}/generate-introduction`);
     out.value = r.introduction || '';
     autoGrow(out);
-    if (editorMode === 'latex') syncTexSection(['Вступ'], out.value, { atStart: true });
+    if (editorMode === 'latex') syncTexSection(texNames('introduction'), out.value, { atStart: true });
     updateReadiness();
     refreshLive();
     toast('Чернетку вступу готово — перевірте її');
@@ -2414,7 +2540,7 @@ async function streamConclusion() {
     if (data.error) fail(data.error);
     if (data.done) {
       finish();
-      if (editorMode === 'latex') syncTexSection(['Висновки', 'Висновок'], text);
+      if (editorMode === 'latex') syncTexSection(texNames('conclusions'), text);
       toast('Чернетку висновків готово — перевірте її');
     }
   };
@@ -2826,9 +2952,20 @@ const mathParas = text => {
 const blockValueField = b => b.type === 'text' ? 'text' : b.type === 'code' ? 'code' : b.type === 'table' ? 'caption' : 'latex';
 
 // Mirror of backend course_pages.course_words
-const courseWords = meta => meta?.course_type === 'work'
-  ? { title: 'КУРСОВА РОБОТА', task_title: 'НА КУРСОВУ РОБОТУ', genitive: 'курсової роботи', noun: 'роботи', finished: 'закінченої роботи', topic_hint: '(тема роботи)' }
-  : { title: 'КУРСОВИЙ ПРОЄКТ', task_title: 'НА КУРСОВИЙ ПРОЄКТ', genitive: 'курсового проєкту', noun: 'проєкту', finished: 'закінченого проєкту', topic_hint: '(тема проєкту)' };
+const COURSE_TITLES = {
+  en: { work: ['COURSE PAPER', '(title of the paper)'], project: ['COURSE PROJECT', '(title of the project)'] },
+  it: { work: ['ELABORATO DEL CORSO', '(titolo dell’elaborato)'], project: ['PROGETTO DEL CORSO', '(titolo del progetto)'] },
+};
+const courseWords = (meta, lang = 'uk') => {
+  const type = meta?.course_type === 'work' ? 'work' : 'project';
+  if (COURSE_TITLES[lang]) {
+    const [title, topic_hint] = COURSE_TITLES[lang][type];
+    return { title, task_title: title, genitive: '', noun: '', finished: '', topic_hint };
+  }
+  return type === 'work'
+    ? { title: 'КУРСОВА РОБОТА', task_title: 'НА КУРСОВУ РОБОТУ', genitive: 'курсової роботи', noun: 'роботи', finished: 'закінченої роботи', topic_hint: '(тема роботи)' }
+    : { title: 'КУРСОВИЙ ПРОЄКТ', task_title: 'НА КУРСОВИЙ ПРОЄКТ', genitive: 'курсового проєкту', noun: 'проєкту', finished: 'закінченого проєкту', topic_hint: '(тема проєкту)' };
+};
 
 const SUB_LETTERS = 'абвгдежиклмнпрстуфхцшщюя';
 function calendarRows(meta) {
@@ -2888,6 +3025,9 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
   const essayLike = kind !== 'lab';
   const course = kind === 'course';
   const meta = doc.meta || {};
+  const loc = docLocale(doc);
+  const { T, up } = loc;
+  const sep = loc.Y.caption_sep;
   const editAttr = (bind, ph, k = 'line') => editable
     ? `data-bind="${bind}" data-kind="${k}" data-ph="${esc(ph)}" contenteditable="${k === 'paras' ? 'true' : PLAIN_EDIT}" spellcheck="true"`
     : `data-bind="${bind}" data-kind="${k}" data-ph="${esc(ph)}"`;
@@ -2895,7 +3035,7 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
     `<div class="dv-text ${hasInlineMath(text) ? 'has-math' : ''}" ${editAttr(bind, ph, 'paras')}>${mathParas(text)}</div>`;
   const pagebreak = essayLike ? '<div class="dv-pagebreak" aria-hidden="true"><span>нова сторінка</span></div>' : '';
   const titlePage = titlePageHtml(doc, editAttr, editable);
-  const labels = sectionLabels(doc.sections);
+  const labels = sectionLabels(doc.sections, T.appendix_letters);
 
   // Numbering as in report_outline.py: formulas always (section.n); listings, figures, tables
   // through the document in a lab report, within the section otherwise and in appendices
@@ -2906,9 +3046,9 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
     const isApp = depth === 1 && item.appendix;
     const tag = `h${depth}`;
     const place = depth === 1 ? (isApp ? 'Назва додатка' : 'Назва розділу') : depth === 2 ? 'Назва підрозділу' : 'Назва пункту';
-    const title = item.title.trim() || (depth === 1 ? (isApp ? '' : `Розділ ${label}`) : `${depth === 2 ? 'Підрозділ' : 'Пункт'} ${label}`);
+    const title = item.title.trim() || (depth === 1 ? (isApp ? '' : `${T.section} ${label}`) : `${depth === 2 ? T.subsection : T.item} ${label}`);
     const no = k => ctx.local ? `${ctx.sec}.${++ctx.c[k]}` : String(++global[k]);
-    toc.push([isApp ? `ДОДАТОК ${label} ${item.title.trim()}` : `${label} ${depth === 1 ? title.toUpperCase() : title}`, Math.min(depth, 3), path, label, isApp]);
+    toc.push([isApp ? `${up(T.appendix)} ${label} ${item.title.trim()}` : `${label} ${depth === 1 ? up(title) : title}`, Math.min(depth, 3), path, label, isApp]);
 
     let html = `
         ${depth === 1 ? pagebreak : ''}
@@ -2923,7 +3063,7 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
             <button data-act="del" data-path="${path}" class="danger" title="Видалити">${ICONS.trash}</button>
           </div>` : ''}
           ${isApp
-            ? `<h1 class="dv-h dv-app"><span class="dv-num">Додаток ${label}</span><span class="dv-app-title" ${editAttr(`sec|${path}`, place)}>${esc(item.title)}</span></h1>`
+            ? `<h1 class="dv-h dv-app"><span class="dv-num">${T.appendix} ${label}</span><span class="dv-app-title" ${editAttr(`sec|${path}`, place)}>${esc(item.title)}</span></h1>`
             : `<${tag} class="dv-h"><span class="dv-num">${label}</span> <span ${editAttr(`sec|${path}`, place)}>${esc(item.title)}</span></${tag}>`}`;
 
     item.blocks.forEach((b, k) => {
@@ -2933,13 +3073,13 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
       if (b.type === 'text') {
         html += `<div class="dv-blk">${del}${textBlock(bind, 'Текст — що зроблено, які результати', b.text)}</div>`;
       } else if (b.type === 'code') {
-        html += `<div class="dv-blk">${del}<p class="dv-cap-left" data-cap-of="${path}">Лістинг ${no('listing')} – ${esc(title)}</p>
+        html += `<div class="dv-blk">${del}<p class="dv-cap-left" data-cap-of="${path}" data-sep="${esc(sep)}">${esc(loc.cap('listing', no('listing'), title))}</p>
           <pre class="dv-code" ${editAttr(bind, 'Код', 'code')}>${esc((b.code || '').replace(/\r/g, ''))}</pre></div>`;
       } else if (b.type === 'table') {
         const rows = b.rows?.length ? b.rows : [['']];
         const head = b.header ?? 1;
         html += `<div class="dv-blk dv-table">${del}
-          <p class="dv-cap-left">Таблиця ${no('table')} – <span ${editAttr(bind, 'назва таблиці')}>${esc(b.caption || '')}</span></p>
+          <p class="dv-cap-left">${esc(T.table)} ${no('table')}${esc(sep)}<span ${editAttr(bind, 'назва таблиці')}>${esc(b.caption || '')}</span></p>
           <table class="dv-grid">${rows.map((row, r) => `<tr>${row.map((c, ci) => {
             const t = r < head ? 'th' : 'td';
             return `<${t} ${editAttr(`tbl|${path}|${k}|${r}|${ci}`, '')}>${editable ? esc(c) : inlineHtml(c)}</${t}>`;
@@ -2958,7 +3098,7 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
           ${img.available === false
             ? `<div class="dv-fig-lost">Файл рисунка втрачено на сервері — видаліть його і завантажте ще раз</div>`
             : `<img src="${API_URL}${img.url}" alt="" ${editable ? `data-act="viewimg" data-img="${img.id}" title="Переглянути"` : ''}>`}
-          <figcaption>Рисунок ${no('figure')} – <span ${editAttr(`img|${img.id}`, 'підпис рисунка')}>${esc(img.caption)}</span></figcaption>
+          <figcaption>${esc(T.figure)} ${no('figure')}${esc(sep)}<span ${editAttr(`img|${img.id}`, 'підпис рисунка')}>${esc(img.caption)}</span></figcaption>
           ${editable ? `<div class="dv-fig-tools">
             <button data-act="imgup" data-img="${img.id}" title="Раніше" ${k === 0 ? 'disabled' : ''}>${ICONS.up}</button>
             <button data-act="imgdown" data-img="${img.id}" title="Пізніше" ${k === figs.length - 1 ? 'disabled' : ''}>${ICONS.down}</button>
@@ -2979,40 +3119,41 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
 
   const refs = doc.bibliography || [];
   const showRefs = essayLike || refs.length > 0;
-  const refsTitle = course ? 'Перелік джерел посилання' : 'Перелік посилань';
+  const refsTitle = course ? T.references_course : T.references;
   const abbreviations = essayLike && docLines(meta.abbreviations).length;
   const front = essayLike
-    ? { title: 'Вступ', bind: 'doc|introduction', ph: course ? 'Вступ: актуальність, мета, задачі, об’єкт і предмет' : 'Вступ: актуальність теми, мета реферату', text: doc.introduction }
-    : { title: 'Мета роботи', bind: 'doc|goal', ph: 'Мета роботи', text: doc.goal };
+    ? { title: T.introduction, bind: 'doc|introduction', ph: course ? 'Вступ: актуальність, мета, задачі, об’єкт і предмет' : 'Вступ: актуальність теми, мета реферату', text: doc.introduction }
+    : { title: T.goal, bind: 'doc|goal', ph: 'Мета роботи', text: doc.goal };
 
   const main = doc.sections.map((s, i) => s.appendix ? '' : sectionHtml(s, i)).join('');
   const mainToc = toc.splice(0);
   const apps = doc.sections.map((s, i) => s.appendix ? sectionHtml(s, i) : '').join('');
   const appToc = toc.splice(0);
   const tocRows = [
-    ...(abbreviations ? [['СКОРОЧЕННЯ ТА УМОВНІ ПОЗНАКИ', 1]] : []),
-    [front.title.toUpperCase(), 1], ...mainToc, ['ВИСНОВКИ', 1],
-    ...(showRefs ? [[refsTitle.toUpperCase(), 1]] : []), ...appToc,
+    ...(abbreviations ? [[up(T.abbreviations), 1]] : []),
+    [up(front.title), 1], ...mainToc, [up(T.conclusions), 1],
+    ...(showRefs ? [[up(refsTitle), 1]] : []), ...appToc,
   ];
+  const std = `std-${loc.std}`;
 
   return titlePage
-    + (course && meta.task_sheet ? taskSheetsHtml(doc) : '') + `
-      <section class="dv-sheet dv-toc">
-        <p class="dv-toc-title">ЗМІСТ</p>
+    + (course && meta.task_sheet && loc.ua ? taskSheetsHtml(doc) : '') + `
+      <section class="dv-sheet dv-toc ${std}" lang="${loc.lang}">
+        <p class="dv-toc-title">${esc(up(T.contents))}</p>
         ${tocRows.map(([t, l, path, num, isApp]) => `<p class="dv-toc-row l${l}"><span ${path !== undefined ? `data-toc-path="${path}" data-num="${num}" data-app="${isApp ? 1 : ''}"` : ''}>${esc(t)}</span><i></i></p>`).join('')}
         <p class="dv-note">Зміст складається автоматично; номери сторінок з'являться в документі (вкладка PDF).</p>
       </section>
-      <section class="dv-sheet dv-body ${essayLike ? 'is-essay' : ''} ${course ? 'is-course' : ''}">
-        ${abbreviations ? `<h1 class="dv-h">Скорочення та умовні познаки</h1>${textBlock('meta|abbreviations', 'Термін – пояснення', meta.abbreviations)}${pagebreak}` : ''}
-        <h1 class="dv-h">${front.title}</h1>
+      <section class="dv-sheet dv-body ${std} ${essayLike ? 'is-essay' : ''} ${course ? 'is-course' : ''}" lang="${loc.lang}">
+        ${abbreviations ? `<h1 class="dv-h">${esc(T.abbreviations)}</h1>${textBlock('meta|abbreviations', 'Термін – пояснення', meta.abbreviations)}${pagebreak}` : ''}
+        <h1 class="dv-h">${esc(front.title)}</h1>
         ${textBlock(front.bind, front.ph, front.text)}
         ${main}
         ${editable ? `<button class="dv-add" data-act="section">${ICONS.plus} Додати розділ</button>` : '<div class="dv-add-gap"></div>'}
         ${pagebreak}
-        <h1 class="dv-h" id="dv-conclusion">Висновки</h1>
+        <h1 class="dv-h" id="dv-conclusion">${esc(T.conclusions)}</h1>
         ${textBlock('doc|conclusion', 'Висновки (можна згенерувати в редакторі)', doc.conclusion)}
         ${showRefs ? `${pagebreak}
-        <h1 class="dv-h" id="dv-refs">${refsTitle}</h1>
+        <h1 class="dv-h" id="dv-refs">${esc(refsTitle)}</h1>
         <div class="dv-text dv-refs" ${editAttr('doc|bibliography', 'Джерела — кожне з нового рядка', 'paras')}>${mathParas(refs.join('\n'))}</div>` : ''}
         ${apps}
         ${editable ? `<button class="dv-add" data-act="appendix">${ICONS.plus} Додати додаток</button>` : ''}
@@ -3297,19 +3438,22 @@ async function openPreview(id, title, opts = {}) {
       if (!item) return;
       const depth = span.dataset.tocPath.split('.').length;
       const num = span.dataset.num;
-      span.textContent = span.dataset.app ? `ДОДАТОК ${num} ${item.title.trim()}`
-        : `${num} ${depth === 1 ? (item.title.trim() || `Розділ ${num}`).toUpperCase() : (item.title.trim() || num)}`;
+      const { T, up } = docLocale(doc);
+      span.textContent = span.dataset.app ? `${up(T.appendix)} ${num} ${item.title.trim()}`
+        : `${num} ${depth === 1 ? up(item.title.trim() || `${T.section} ${num}`) : (item.title.trim() || num)}`;
     });
     pages.querySelectorAll('[data-cap-of]').forEach(p => {
       const item = itemAt(p.dataset.capOf);
-      if (item) p.textContent = p.textContent.replace(/ – .*$/, ` – ${item.title.trim() || 'Без назви'}`);
+      const sep = p.dataset.sep || ' – ';
+      const at = p.textContent.indexOf(sep);
+      if (item && at >= 0) p.textContent = p.textContent.slice(0, at + sep.length) + (item.title.trim() || docLocale(doc).T.untitled);
     });
     renderOutlineNav();
   }
 
   function renderOutlineNav() {
     const nav = $('.pv-outline');
-    const labels = sectionLabels(doc.sections);
+    const labels = sectionLabels(doc.sections, docLocale(doc).T.appendix_letters);
     const item = (label, target, cls = '') =>
       `<button class="pvo-item ${cls}" data-target="${target}"><span>${esc(label)}</span></button>`;
     const sectionItems = app => doc.sections.map((s, i) => Boolean(s.appendix) !== app ? ''
@@ -3604,6 +3748,8 @@ function createPdfView(root, id) {
 }
 
 function plural(n, one, few, many) {
+  // English, Italian: one / many (the words themselves are translated by i18n.js)
+  if (window.i18n && window.i18n.lang !== 'uk') return n === 1 ? one : many;
   const m10 = n % 10, m100 = n % 100;
   if (m10 === 1 && m100 !== 11) return one;
   if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return few;

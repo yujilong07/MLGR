@@ -10,6 +10,8 @@ PDF builders only draw it. Everything comes from report.meta:
     calendar         [{"stage": "...", "deadline": "...", "note": "...", "sub": false}]
     abbreviations    "Термін – пояснення" lines (СКОРОЧЕННЯ ТА УМОВНІ ПОЗНАКИ)"""
 
+from app.services import locale as doc_locale
+
 SUB_LETTERS = "абвгдежиклмнпрстуфхцшщюя"
 
 
@@ -28,11 +30,27 @@ def is_course(report) -> bool:
 
 
 def wants_task_sheet(report) -> bool:
-    return is_course(report) and bool(report_meta(report).get("task_sheet"))
+    """The task sheet and calendar plan follow the Ukrainian course-project methodology:
+    Ukrainian ДСТУ works only."""
+    return (is_course(report) and bool(report_meta(report).get("task_sheet"))
+            and doc_locale.of_report(report).is_ukrainian_dstu)
+
+
+# Title of a course work by language; "work" — курсова робота, "project" — курсовий проєкт
+_COURSE_TITLES = {
+    "en": {"work": ("COURSE PAPER", "(title of the paper)"), "project": ("COURSE PROJECT", "(title of the project)")},
+    "it": {"work": ("ELABORATO DEL CORSO", "(titolo dell’elaborato)"),
+           "project": ("PROGETTO DEL CORSO", "(titolo del progetto)")},
+}
 
 
 def course_words(report) -> dict:
-    if report_meta(report).get("course_type") == "work":
+    language = doc_locale.of_report(report).language
+    course_type = "work" if report_meta(report).get("course_type") == "work" else "project"
+    if language in _COURSE_TITLES:
+        title, hint = _COURSE_TITLES[language][course_type]
+        return {"title": title, "task_title": title, "genitive": "", "noun": "", "finished": "", "topic_hint": hint}
+    if course_type == "work":
         return {"title": "КУРСОВА РОБОТА", "task_title": "НА КУРСОВУ РОБОТУ", "genitive": "курсової роботи",
                 "noun": "роботи", "finished": "закінченої роботи", "topic_hint": "(тема роботи)"}
     return {"title": "КУРСОВИЙ ПРОЄКТ", "task_title": "НА КУРСОВИЙ ПРОЄКТ", "genitive": "курсового проєкту",

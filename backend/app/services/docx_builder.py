@@ -10,6 +10,7 @@ from datetime import datetime
 import math
 import os
 
+from app.services import locale as doc_locale
 from app.services.content import split_inline
 from app.services.math_render import FormulaError, latex_to_omml
 from app.services.report_outline import (
@@ -21,15 +22,27 @@ from app.services.course_pages import (
 )
 from app.services.templates import resolve_title_page
 
-# A4, margins 30/20/20/20 mm (ДСТУ 3008:2015)
-TEXT_WIDTH = Mm(160)
-TEXT_HEIGHT_PT = (297 - 40) * 72 / 25.4
-LINE_PT = 14 * 1.15 * 1.5          # Times New Roman 14 pt, 1.5 line spacing
-CHARS_PER_LINE = 68
-CODE_LINE_PT = 12 * 1.13           # Courier New 12 pt, single spacing
-CODE_CHARS_PER_LINE = 62
+# Page geometry, fonts and spacing come from the document's formatting standard
+# (services/locale.py: ДСТУ — A4, margins 30/20/20/20 mm, Times New Roman 14 pt, 1.5 spacing).
 IMAGE_WIDTH = Inches(5)
 IMAGE_MAX_HEIGHT = Mm(170)
+
+
+def _loc():
+    return doc_locale.current()
+
+
+def _layout():
+    return doc_locale.current().layout
+
+
+def _line_pt():
+    """One line of body text."""
+    return _layout().line_pt
+
+
+def _text_width():
+    return Mm(_layout().text_width_mm)
 
 
 class PageEstimator:
@@ -37,38 +50,45 @@ class PageEstimator:
     Word recalculates exact numbers itself when it updates fields on open."""
 
     def __init__(self, start_page):
+        layout = _layout()
         self.page = start_page
         self.used = 0.0
+        self.height = layout.text_height_mm * 72 / 25.4
+        self.line = layout.line_pt
+        # 68 characters of 14 pt Times New Roman fit in 160 mm
+        self.chars = 68 * (layout.text_width_mm / 160) * (14 / layout.font_pt)
+        self.code_line = layout.code_pt * 1.13            # Courier New, single spacing
+        self.code_chars = 62 * (layout.text_width_mm / 160) * (12 / layout.code_pt)
 
     def add(self, height_pt, keep_together=False):
-        if self.used + height_pt <= TEXT_HEIGHT_PT:
+        if self.used + height_pt <= self.height:
             self.used += height_pt
         elif keep_together or self.used == 0:
             self.page += 1
-            self.used = min(height_pt, TEXT_HEIGHT_PT)
+            self.used = min(height_pt, self.height)
         else:
             total = self.used + height_pt
-            self.page += int(total // TEXT_HEIGHT_PT)
-            self.used = total % TEXT_HEIGHT_PT
+            self.page += int(total // self.height)
+            self.used = total % self.height
 
     def text(self, text):
         for line in _lines(text):
-            self.add(math.ceil(len(line) / CHARS_PER_LINE) * LINE_PT)
+            self.add(math.ceil(len(line) / self.chars) * self.line)
 
     def heading(self):
         # keep_with_next: heading jumps to the next page together with 2 lines of text
-        if self.used + 3 * LINE_PT > TEXT_HEIGHT_PT:
+        if self.used + 3 * self.line > self.height:
             self.page += 1
             self.used = 0.0
-        self.add(LINE_PT)
+        self.add(self.line)
 
     def code(self, code):
-        rows = sum(max(1, math.ceil(len(l.expandtabs(4)) / CODE_CHARS_PER_LINE)) for l in code.split('\n'))
-        self.add(LINE_PT, keep_together=True)
-        self.add(rows * CODE_LINE_PT)
+        rows = sum(max(1, math.ceil(len(l.expandtabs(4)) / self.code_chars)) for l in code.split('\n'))
+        self.add(self.line, keep_together=True)
+        self.add(rows * self.code_line)
 
     def image(self, height_emu):
-        self.add(height_emu / 12700 + LINE_PT, keep_together=True)
+        self.add(height_emu / 12700 + self.line, keep_together=True)
 
     def new_page(self):
         if self.used > 0:
@@ -88,7 +108,7 @@ def _insert_before_successors(parent, element, successor_tags):
     parent.append(element)
 
 
-def _add_field(paragraph, instruction, cached_text, size=14):
+def _add_field(paragraph, instruction, cached_text, size=None):
     """Simple field (PAGE, PAGEREF ...) with a cached value shown until Word updates it."""
     runs = []
     for kind in ('begin', 'instr', 'separate', 'text', 'end'):
@@ -119,50 +139,53 @@ def _set_font_name(rpr_owner, name):
         rFonts.attrib.pop(qn(attr), None)
 
 
-def set_font(run, size=14, bold=False, name='Times New Roman'):
+def set_font(run, size=None, bold=False, name='Times New Roman'):
     _set_font_name(run, name)
-    run.font.size = Pt(size)
+    run.font.size = Pt(size or _layout().font_pt)
     run.bold = bold
 
 
 def create_base_doc(style=None):
     document = Document()
-    right = style.right_margin_mm if style else 20
-    page_pt = style.page_number_pt if style else 14
+    layout = _layout()
+    top, right, bottom, left = layout.margins_mm
+    if style:
+        right = style.right_margin_mm
+    page_pt = style.page_number_pt if style else layout.font_pt
 
     section = document.sections[0]
     section.page_width = Mm(210)
     section.page_height = Mm(297)
-    section.left_margin = Mm(30)
+    section.left_margin = Mm(left)
     section.right_margin = Mm(right)
-    section.top_margin = Mm(20)
-    section.bottom_margin = Mm(20)
+    section.top_margin = Mm(top)
+    section.bottom_margin = Mm(bottom)
 
     normal = document.styles['Normal']
     _set_font_name(normal, 'Times New Roman')
-    normal.font.size = Pt(14)
-    normal.paragraph_format.line_spacing = 1.5
-    normal.paragraph_format.first_line_indent = Cm(1.25)
-    normal.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    normal.font.size = Pt(layout.font_pt)
+    normal.paragraph_format.line_spacing = layout.line_spacing
+    normal.paragraph_format.first_line_indent = Cm(layout.indent_cm)
+    normal.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY if layout.justify else WD_ALIGN_PARAGRAPH.LEFT
     normal.paragraph_format.space_before = Pt(0)
     normal.paragraph_format.space_after = Pt(0)
     # "забороняється переносити останній рядок абзацу на наступну сторінку"
     normal.paragraph_format.widow_control = True
     lang = OxmlElement('w:lang')
-    lang.set(qn('w:val'), 'uk-UA')
+    lang.set(qn('w:val'), doc_locale.WORD_LANG[_loc().language])
     normal.element.get_or_add_rPr().append(lang)
 
     # Default heading styles are blue Calibri Light — make them plain black TNR
     for level in (1, 2, 3):
         style = document.styles[f'Heading {level}']
         _set_font_name(style, 'Times New Roman')
-        style.font.size = Pt(14)
+        style.font.size = Pt(layout.font_pt)
         style.font.bold = True
         style.font.italic = False
         style.font.color.rgb = RGBColor(0, 0, 0)
         style.paragraph_format.space_before = Pt(0)
         style.paragraph_format.space_after = Pt(0)
-        style.paragraph_format.line_spacing = 1.5
+        style.paragraph_format.line_spacing = layout.line_spacing
 
     # "toc N" are Word's built-in TOC entry styles; Word reuses them when it rebuilds the TOC
     for level in (1, 2, 3):
@@ -172,7 +195,7 @@ def create_base_doc(style=None):
         style.paragraph_format.first_line_indent = Cm(0)
         style.paragraph_format.left_indent = Cm((level - 1) * 0.5)
         style.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
-        style.paragraph_format.tab_stops.add_tab_stop(Mm(210 - 30 - right), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
+        style.paragraph_format.tab_stops.add_tab_stop(Mm(210 - left - right), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
 
     _add_page_numbers(section, page_pt)
 
@@ -192,18 +215,28 @@ def create_base_doc(style=None):
     return document
 
 
-def _add_page_numbers(section, size=14):
-    """Page number in the top right corner; the title page is counted but not numbered."""
-    section.different_first_page_header_footer = True
-    section.first_page_header.is_linked_to_previous = False
-    paragraph = section.header.paragraphs[0]
-    paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+def _page_number_paragraph(section):
+    """Where the page number goes: the top right corner (ДСТУ, APA) or the bottom centre."""
+    if _layout().page_number == "bottom-center":
+        paragraph = section.footer.paragraphs[0]
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    else:
+        paragraph = section.header.paragraphs[0]
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     paragraph.paragraph_format.first_line_indent = Cm(0)
     paragraph.paragraph_format.line_spacing = 1.0
-    _add_field(paragraph, 'PAGE', '2', size=size)
+    return paragraph
 
 
-def _centered(document, text, bold=False, size=14):
+def _add_page_numbers(section, size=None):
+    """The title page is counted but not numbered."""
+    section.different_first_page_header_footer = True
+    section.first_page_header.is_linked_to_previous = False
+    section.first_page_footer.is_linked_to_previous = False
+    _add_field(_page_number_paragraph(section), 'PAGE', '2', size=size)
+
+
+def _centered(document, text, bold=False, size=None):
     p = document.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p.paragraph_format.first_line_indent = Cm(0)
@@ -238,7 +271,7 @@ def _remove_table_borders(table):
 
 def _hint(document, text):
     """Small caption under a title page field: "(тема реферату)"."""
-    p = _centered(document, text, size=10)
+    p = _centered(document, text, size=_layout().hint_pt)
     p.paragraph_format.line_spacing = 1.0
     return p
 
@@ -250,8 +283,9 @@ def _field_line(document, label, value, aligned=False):
     p.paragraph_format.first_line_indent = Cm(0)
     p.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
     stops = p.paragraph_format.tab_stops
-    stops.add_tab_stop(Mm(92) if label or aligned else Mm(80), WD_TAB_ALIGNMENT.CENTER)
-    stops.add_tab_stop(TEXT_WIDTH, WD_TAB_ALIGNMENT.RIGHT)
+    width = _layout().text_width_mm
+    stops.add_tab_stop(Mm(width * 0.575) if label or aligned else Mm(width / 2), WD_TAB_ALIGNMENT.CENTER)
+    stops.add_tab_stop(_text_width(), WD_TAB_ALIGNMENT.RIGHT)
     if label:
         set_font(p.add_run(f"{label} "))
     for text in ("\t", value or "", "\t"):
@@ -261,25 +295,28 @@ def _field_line(document, label, value, aligned=False):
     return p
 
 
-def _aligned(document, text, align="center", size=14, bold=False):
+def _aligned(document, text, align="center", size=None, bold=False):
     p = _centered(document, text, bold=bold, size=size)
     if align == "left":
         p.alignment = WD_ALIGN_PARAGRAPH.LEFT
     return p
 
 
-# Lines of 14 pt / 1.5 that fit on the title page before its last line
-_TITLE_PAGE_LINES = 27
+def _title_page_lines():
+    """Body lines that fit on the title page before its last line (27 for ДСТУ)."""
+    layout = _layout()
+    return round(layout.text_height_mm * 72 / 25.4 / layout.line_pt * 0.895)
 
 
 def add_title_page(document, report, student_name=""):
     """Draws the report's title page template (services/templates.py)."""
     used, push = 0.0, None
+    font_pt = _layout().font_pt
     for el in resolve_title_page(report):
         kind = el["t"]
         if kind == "line":
             _aligned(document, el["text"], el["align"], el["size"], el["bold"])
-            used += el["size"] / 14
+            used += el["size"] / font_pt
         elif kind == "blank":
             for _ in range(el["n"]):
                 _centered(document, "")
@@ -307,7 +344,7 @@ def add_title_page(document, report, student_name=""):
             used += 1
     # "push": blank lines so that what follows ends up at the bottom of the page
     if push is not None:
-        for _ in range(max(0, int(_TITLE_PAGE_LINES - used))):
+        for _ in range(max(0, int(_title_page_lines() - used))):
             filler = push.insert_paragraph_before()
             filler.paragraph_format.first_line_indent = Cm(0)
     document.add_page_break()
@@ -318,7 +355,7 @@ def _underlined_line(document, label, value, hint=None, center_value=True):
     p = document.add_paragraph()
     p.paragraph_format.first_line_indent = Cm(0)
     p.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    p.paragraph_format.tab_stops.add_tab_stop(TEXT_WIDTH, WD_TAB_ALIGNMENT.RIGHT)
+    p.paragraph_format.tab_stops.add_tab_stop(_text_width(), WD_TAB_ALIGNMENT.RIGHT)
     if label:
         set_font(p.add_run(f"{label} "))
     for text in ((" ", value or "", "\t") if not center_value else ("\t", value or "", "\t")):
@@ -387,31 +424,29 @@ def add_calendar_plan(document, report):
 def add_table_of_contents(document, page_break=True):
     """Adds the ЗМІСТ title and returns a placeholder paragraph; entries are filled in by
     fill_table_of_contents() once the body is built and heading pages are known."""
-    _centered(document, "ЗМІСТ", bold=True)
+    title = _loc().text["contents"]
+    _centered(document, title.upper() if _layout().h1_upper else title, bold=True)
     placeholder = document.add_paragraph()
     if page_break:
         document.add_page_break()
     return placeholder
 
 
-def start_numbered_section(document, size=14):
+def start_numbered_section(document, size=None):
     """Essay / course work: the title page (task, calendar plan) and ЗМІСТ are counted
     but not numbered — numbers start with the first page after ЗМІСТ. A new section
     without the page number field before it does that."""
     first = document.sections[0]
-    for p in first.header.paragraphs:
+    for p in first.header.paragraphs + first.footer.paragraphs:
         for r in list(p._p):
             if r.tag == qn('w:r'):
                 p._p.remove(r)
     first.different_first_page_header_footer = False
     body = document.add_section(WD_SECTION.NEW_PAGE)
     body.header.is_linked_to_previous = False
+    body.footer.is_linked_to_previous = False
     body.different_first_page_header_footer = False
-    paragraph = body.header.paragraphs[0]
-    paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    paragraph.paragraph_format.first_line_indent = Cm(0)
-    paragraph.paragraph_format.line_spacing = 1.0
-    _add_field(paragraph, 'PAGE', '3', size=size)
+    _add_field(_page_number_paragraph(body), 'PAGE', '3', size=size)
 
 
 def fill_table_of_contents(placeholder, headings):
@@ -459,29 +494,34 @@ def fill_table_of_contents(placeholder, headings):
     placeholder._p.getparent().remove(placeholder._p)
 
 
-def add_heading(document, text, level=1, bookmark=None, new_page=False, space_after=0, space_before=0, subtitle=""):
+def add_heading(document, text, level=1, bookmark=None, new_page=False, space_after=0, space_before=0, subtitle="",
+                upper=None):
     """Use Word built-in heading styles so the TOC field picks them up.
     space_after / space_before are blank lines (essay: 1 after; course: 2 after a section
-    heading, 1 before a subsection)."""
+    heading, 1 before a subsection). Capitals, alignment and indents follow the standard."""
+    layout = _layout()
+    upper = layout.h1_upper if upper is None else upper
     paragraph = document.add_paragraph(style=f'Heading {level}')
-    paragraph.paragraph_format.space_before = Pt(LINE_PT * int(space_before))
-    paragraph.paragraph_format.space_after = Pt(LINE_PT * int(space_after))
+    paragraph.paragraph_format.space_before = Pt(_line_pt() * int(space_before))
+    paragraph.paragraph_format.space_after = Pt(_line_pt() * int(space_after))
     paragraph.paragraph_format.page_break_before = new_page
     paragraph.paragraph_format.keep_with_next = True
 
     if level == 1:
-        paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER if layout.h1_align == "center" else WD_ALIGN_PARAGRAPH.LEFT
         paragraph.paragraph_format.first_line_indent = Cm(0)
-        run = paragraph.add_run(text.upper())
+        run = paragraph.add_run(text.upper() if upper else text)
         if subtitle:  # appendix: "ДОДАТОК А" and its name on the next line
             run.add_break()
             set_font(paragraph.add_run(subtitle), bold=True)
     else:
         paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
-        paragraph.paragraph_format.first_line_indent = Cm(1.25)
+        paragraph.paragraph_format.first_line_indent = Cm(layout.indent_cm if layout.sub_indent else 0)
         run = paragraph.add_run(text)
 
     set_font(run, bold=True)
+    if level == 3 and layout.h3_italic:
+        run.italic = True
 
     if bookmark:
         bm_id = str(int(bookmark.removeprefix('_Toc')))
@@ -526,17 +566,18 @@ def add_formula(document, latex, number, spaced=True):
     fmt = p.paragraph_format
     fmt.first_line_indent = Cm(0)
     fmt.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    fmt.space_before = Pt(LINE_PT) if spaced else Pt(6)
-    fmt.space_after = Pt(LINE_PT) if spaced else Pt(6)
-    fmt.tab_stops.add_tab_stop(Mm(80), WD_TAB_ALIGNMENT.CENTER)
-    fmt.tab_stops.add_tab_stop(TEXT_WIDTH, WD_TAB_ALIGNMENT.RIGHT)
+    fmt.space_before = Pt(_line_pt()) if spaced else Pt(6)
+    fmt.space_after = Pt(_line_pt()) if spaced else Pt(6)
+    fmt.tab_stops.add_tab_stop(Mm(_layout().text_width_mm / 2), WD_TAB_ALIGNMENT.CENTER)
+    fmt.tab_stops.add_tab_stop(_text_width(), WD_TAB_ALIGNMENT.RIGHT)
     set_font(p.add_run("\t"))
     _append_math(p, latex)
     set_font(p.add_run(f"\t({number})"))
     return p
 
 
-def _cell_text(cell, text, bold=False, size=12, align=WD_ALIGN_PARAGRAPH.LEFT):
+def _cell_text(cell, text, bold=False, size=None, align=WD_ALIGN_PARAGRAPH.LEFT):
+    size = size or _layout().table_pt
     para = cell.paragraphs[0]
     para.paragraph_format.first_line_indent = Cm(0)
     para.paragraph_format.line_spacing = 1.0
@@ -562,11 +603,12 @@ def add_table(document, number, caption, rows, header=1, spaced=False):
     and repeated on continuation pages."""
     cap = document.add_paragraph()
     cap.paragraph_format.first_line_indent = Cm(0)
-    cap.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    cap.paragraph_format.alignment = (WD_ALIGN_PARAGRAPH.CENTER if _layout().table_caption_align == "center"
+                                      else WD_ALIGN_PARAGRAPH.LEFT)
     cap.paragraph_format.keep_with_next = True
     if spaced:
-        cap.paragraph_format.space_before = Pt(LINE_PT)
-    set_font(cap.add_run(f"Таблиця {number}" + (f" – {caption}" if caption else "")))
+        cap.paragraph_format.space_before = Pt(_line_pt())
+    set_font(cap.add_run(_loc().caption("table", number, caption)))
 
     table = document.add_table(rows=len(rows), cols=len(rows[0]))
     table.style = document.styles['Table Grid']
@@ -587,19 +629,19 @@ def add_references(document, items):
     paragraph = None
     for n, item in enumerate(items, start=1):
         paragraph = document.add_paragraph()
-        set_font(paragraph.add_run(f"{n}. {item}"))
+        set_font(paragraph.add_run(_loc().reference(n, item)))
     return paragraph
 
 def add_listing(document, code, listing_number, title):
     caption = document.add_paragraph()
-    caption_run = caption.add_run(f"Лістинг {listing_number} – {title}")
+    caption_run = caption.add_run(_loc().caption("listing", listing_number, title))
     set_font(caption_run)
     caption.paragraph_format.first_line_indent = Cm(0)
     caption.paragraph_format.keep_with_next = True
 
     code_paragraph = document.add_paragraph()
     code_run = code_paragraph.add_run(code.replace('\r\n', '\n').rstrip('\n'))
-    set_font(code_run, size=12, name='Courier New')
+    set_font(code_run, size=_layout().code_pt, name='Courier New')
     code_paragraph.paragraph_format.first_line_indent = Cm(0)
     code_paragraph.paragraph_format.line_spacing = 1.0
     code_paragraph.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
@@ -624,7 +666,7 @@ def image_height(image_path):
 def add_image(document, image_path, image_number, caption_text, spaced=False):
     img_paragraph = document.add_paragraph()
     if spaced:  # essay: blank line before the figure and after its caption
-        img_paragraph.paragraph_format.space_before = Pt(LINE_PT)
+        img_paragraph.paragraph_format.space_before = Pt(_line_pt())
     img_paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
     img_paragraph.paragraph_format.first_line_indent = Cm(0)
     img_paragraph.paragraph_format.line_spacing = 1.0
@@ -635,10 +677,10 @@ def add_image(document, image_path, image_number, caption_text, spaced=False):
     caption = document.add_paragraph()
     caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
     caption.paragraph_format.first_line_indent = Cm(0)
-    caption_run = caption.add_run(f"Рисунок {image_number} – {caption_text}")
+    caption_run = caption.add_run(_loc().caption("figure", image_number, caption_text))
     set_font(caption_run)
     if spaced:
-        caption.paragraph_format.space_after = Pt(LINE_PT)
+        caption.paragraph_format.space_after = Pt(_line_pt())
     return caption
 
 def apply_toc_pages(docx_path, pages):
@@ -668,7 +710,7 @@ def apply_toc_pages(docx_path, pages):
     document.save(docx_path)
 
 
-def build_report_docx(report, images=None, student_name="", out_dir=None):
+def _build_document(report, images, student_name):
     style = doc_style(report)
     spaced = style.spaced_blocks
     document = create_base_doc(style)
@@ -687,8 +729,8 @@ def build_report_docx(report, images=None, student_name="", out_dir=None):
     # Body starts after the front pages and the TOC page(s)
     blocks = list(iter_report_blocks(report, images))
     toc_lines = 2 + sum(1 for b in blocks if isinstance(b, Heading))
-    toc_pages = math.ceil(toc_lines * LINE_PT / TEXT_HEIGHT_PT)
-    pages = PageEstimator(start_page=front_pages + 1 + toc_pages)
+    pages = PageEstimator(start_page=front_pages + 1)
+    pages.page += math.ceil(toc_lines * pages.line / pages.height)
     toc_headings = []
 
     for block in blocks:
@@ -696,14 +738,14 @@ def build_report_docx(report, images=None, student_name="", out_dir=None):
             if block.new_page:
                 pages.new_page()
             if block.space_before:
-                pages.add(LINE_PT * block.space_before)
+                pages.add(pages.line * block.space_before)
             pages.heading()
             if block.space_after:
-                pages.add(LINE_PT * block.space_after)
+                pages.add(pages.line * block.space_after)
             toc_headings.append((block.toc_text, block.level, block.bookmark, pages.page))
             add_heading(document, block.text, level=block.level, bookmark=block.bookmark,
                         new_page=block.new_page, space_after=block.space_after,
-                        space_before=block.space_before, subtitle=block.subtitle)
+                        space_before=block.space_before, subtitle=block.subtitle, upper=block.upper)
         elif isinstance(block, Text):
             add_paragraph_text(document, block.text)
             pages.text(block.text)
@@ -715,15 +757,22 @@ def build_report_docx(report, images=None, student_name="", out_dir=None):
             pages.image(image_height(block.path))
         elif isinstance(block, Formula):
             add_formula(document, block.latex, block.number, spaced=spaced)
-            pages.add(3 * LINE_PT if spaced else 2 * LINE_PT, keep_together=True)
+            pages.add((3 if spaced else 2) * pages.line, keep_together=True)
         elif isinstance(block, Table):
             add_table(document, block.number, block.caption, block.rows, block.header, spaced=spaced)
-            pages.add(LINE_PT * (len(block.rows) + (2 if spaced else 1)))
+            pages.add(pages.line * (len(block.rows) + (2 if spaced else 1)))
         elif isinstance(block, References):
             add_references(document, block.items)
             pages.text("\n".join(block.items))
 
     fill_table_of_contents(toc_placeholder, toc_headings)
+    return document
+
+
+def build_report_docx(report, images=None, student_name="", out_dir=None):
+    # Language and formatting standard of this report for everything built below
+    with doc_locale.build_scope(report):
+        document = _build_document(report, images, student_name)
 
     output_dir = out_dir or os.getenv("GENERATED_DIR", "/app/generated")
     os.makedirs(output_dir, exist_ok=True)

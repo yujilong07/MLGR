@@ -11,6 +11,7 @@ from app.schemas.report import ReportCreate, ReportUpdate, ReportResponse
 from app.services.auth_service import get_current_user
 from app.services.image_store import check_quota, delete_image as remove_image, is_available, ordered, save_image
 from app.limiter import limiter, get_user_email
+from app.services.locale import DEFAULT_STANDARD
 from app.services.generation import delete_files as delete_generated_files
 from app.services.latex_doc import parse_latex_body
 
@@ -29,7 +30,10 @@ def create_report(request: Request, report_data: ReportCreate, current_user: Use
     if count >= MAX_REPORTS_PER_USER:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail=f"У вас уже {count} робіт — це максимум. Видаліть непотрібні, щоб створити нову")
-    new_report = Report(user_id=current_user.id, **report_data.model_dump())
+    data = report_data.model_dump()
+    if data["standard"] is None:
+        data["standard"] = DEFAULT_STANDARD[data["language"]]
+    new_report = Report(user_id=current_user.id, **data)
     session.add(new_report)
     session.commit()
     session.refresh(new_report)

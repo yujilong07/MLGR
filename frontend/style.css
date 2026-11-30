@@ -207,6 +207,17 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--f
   border-radius: 8px;
 }
 .brand-mark svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* interface language switcher (i18n.js) */
+.lang-switch { display: inline-flex; align-items: center; gap: 6px; color: var(--fg-2); }
+.lang-switch .icon { width: 15px; height: 15px; flex-shrink: 0; }
+.lang-switch select {
+  width: auto; height: 30px; padding: 2px 26px 2px 8px; border-radius: 8px; font-size: 0.8rem; background-color: transparent; cursor: pointer;
+}
+.sb-footer .lang-switch { margin-bottom: 10px; }
+.auth-logo-block { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+.sec-num { white-space: nowrap; }
+
 /* the axolotl logo brings its own background */
 img.brand-mark { display: block; background: none; border-radius: 7px; }
 .logo-name { font-weight: 700; font-size: 1rem; letter-spacing: -0.02em; line-height: 1; }
@@ -810,6 +821,22 @@ h2.dv-h { text-align: left; text-indent: 1.25cm; }
 .dv-fig { position: relative; margin: 0; text-align: center; }
 .dv-fig img { display: block; max-width: 127mm; max-height: 170mm; margin: 0 auto; }
 .dv-fig figcaption { text-align: center; }
+
+/* Other formatting standards (services/locale.py): Italian conventions, APA-like */
+.dv-sheet.std-it   { --line: 20.7pt; padding: 25mm; font-size: 12pt; }
+.dv-sheet.std-intl { --line: 27.6pt; padding: 25.4mm; font-size: 12pt; }
+.dv-body.std-it p, .dv-body.std-it .dv-text.is-empty::before { text-indent: 0.5cm; }
+.dv-body.std-intl p { text-indent: 1.27cm; text-align: left; }
+.std-it .dv-h, .std-intl .dv-h { font-size: 12pt; }
+.std-it h1.dv-h, .std-intl h1.dv-h, .std-it .dv-h.dv-app .dv-num, .std-intl .dv-h.dv-app .dv-num { text-transform: none; }
+.std-it h1.dv-h { text-align: left; }
+.std-it h2.dv-h, .std-it h3.dv-h, .std-intl h2.dv-h, .std-intl h3.dv-h { text-indent: 0; }
+.std-intl h3.dv-h { font-style: italic; }
+.std-it .dv-code, .std-intl .dv-code { font-size: 10pt; line-height: 11.3pt; }
+.std-it .dv-table .dv-cap-left { text-align: center !important; }
+/* The form shows only what the document's standard uses */
+body[data-doc-std]:not([data-doc-std="dstu"]) .dstu-only,
+body[data-doc-std]:not([data-doc-ua="1"]) .ua-only { display: none !important; }
 .dv-fig img[data-act] { cursor: zoom-in; }
 .dv-fig-lost { margin: 0 auto; max-width: 127mm; padding: 24px; font: 13px/1.5 var(--sans); color: #dc2626; background: #fef2f2; border: 1px dashed #fca5a5; }
 .dv-fig-tools {
