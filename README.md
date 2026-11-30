@@ -8,6 +8,7 @@
 
 Write the content; MLGR builds a properly formatted `.docx`, PDF or LaTeX document,
 and AI drafts the introduction and the conclusion from your own work.
+In Ukrainian, English or Italian, formatted the way that country expects.
 
 <a href="https://mlgr.onrender.com"><img src="https://img.shields.io/badge/▶%20Try%20it%20live-mlgr.onrender.com-ec4899?style=for-the-badge&labelColor=2b2040" alt="Try it live"></a>
 
@@ -85,11 +86,23 @@ and AI drafts the introduction and the conclusion from your own work.
 </td>
 <td valign="top">
 
+### 🌍 Three languages, three standards
+- Interface in **Українська · English · Italiano**, picked from the browser, switchable on every page
+- Each report has its own **document language** and **formatting standard**:
+  ДСТУ 3008:2015 (Ukraine), Italian university conventions (frontespizio, *Figura 1:*), international APA-like
+- They are chosen separately: an English-taught programme at a Ukrainian university writes in English, formatted by ДСТУ
+- Headings, captions, title pages and AI text follow the document's language
+
+</td>
+</tr>
+<tr>
+<td valign="top" colspan="2">
+
 ### 🛡️ Built to run in production
 - Build queue with limited concurrency and a place-in-queue indicator
 - Stateless web service: scale it out behind a load balancer
 - Strict CSP, rate limits, quotas, size limits: see [SECURITY.md](SECURITY.md)
-- 170+ tests and CI on every push
+- 200+ tests and CI on every push
 
 </td>
 </tr>
@@ -190,7 +203,8 @@ MLGR/
 ├── backend/
 │   ├── app/
 │   │   ├── routes/        # auth, reports, generation, LaTeX, uploads
-│   │   ├── services/      # docx / pdf / LaTeX builders, AI, build queue, templates
+│   │   ├── services/      # docx / pdf / LaTeX builders, AI, build queue, templates;
+│   │   │                  # locale.py: document languages and formatting standards
 │   │   ├── models/        # SQLModel tables
 │   │   ├── schemas/       # request / response models with size limits
 │   │   ├── security.py    # CSP and security headers, request size limit, client IP
@@ -198,6 +212,8 @@ MLGR/
 │   ├── migrations/        # Alembic
 │   └── tests/
 ├── frontend/              # landing, auth, dashboard, editor
+│   ├── i18n.js            # interface language: translates the pages as they render
+│   └── i18n-dict.js       # [Ukrainian, English, Italian] for every interface string
 ├── deploy/                # Caddyfile, .env example for a VPS
 ├── docs/assets/           # logo, demo GIFs
 ├── Dockerfile             # Render: API + frontend in one container
@@ -259,6 +275,11 @@ master            production: Render deploys every push
 2. Open a pull request into `develop`; CI runs the tests on every push and pull request.
 3. When `develop` is stable, a pull request `develop → master` releases it.
 4. Urgent production fixes: a `fix/*` branch from `master`, merged into `master` and then into `develop`.
+
+**Translations.** The pages and `app.js` are written in Ukrainian; [`frontend/i18n-dict.js`](frontend/i18n-dict.js)
+holds `[Ukrainian, English, Italian]` for each string (`{0}` marks a part that changes). Open a page with
+another interface language and run `i18n.missing` in the console to list what is not translated yet.
+Words that go into the documents live in [`backend/app/services/locale.py`](backend/app/services/locale.py).
 
 Dependencies are pinned in [`backend/requirements.txt`](backend/requirements.txt), so CI and
 production install exactly the versions the tests ran with. Update them on purpose: upgrade a

@@ -375,7 +375,7 @@ def _apa(lang):
     return {
         "university_lab": page("university", "lab", kinds["lab"]),
         "university_essay": page("university", "essay", kinds["essay"]),
-        "university_course": page("university", "course", "{course_title}"),
+        "university_course": page("university", "course", "{course_label}"),
         "school_lab": page("school", "lab", kinds["lab"]),
         "school_essay": page("school", "essay", kinds["essay"]),
     }
@@ -534,6 +534,7 @@ def _variables(report, template) -> dict:
         # "Department of Software Engineering", or the field as typed if it already says so
         department_of=department_of(values["department"]),
         course_title=words["title"],
+        course_label=words["title"].capitalize(),      # APA: "Course project", not capitals
         topic_hint=words["topic_hint"],
         doc_code=report_meta_value(report, "doc_code"),
     )
