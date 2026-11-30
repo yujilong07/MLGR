@@ -18,7 +18,8 @@ import zipfile
 from app.services.content import (
     children, item_blocks, main_and_appendices, split_inline, table_header_rows, table_rows,
 )
-from app.services.report_outline import is_essay
+from app.services import locale as doc_locale
+from app.services.report_outline import doc_style, is_essay
 from app.services.templates import resolve_title_page
 
 # ── text escaping ────────────────────────────────────────────────────────────
@@ -109,20 +110,21 @@ def to_latex_body(report, images=None) -> str:
         by_path.setdefault(img.section_path, []).append(img)
 
     parts = []
+    words = doc_locale.of_report(report).text
     meta = getattr(report, "meta", None) or {}
     abbreviations = (meta.get("abbreviations") or "").strip() if isinstance(meta, dict) else ""
     if abbreviations and is_essay(report):
-        parts += ["\\section*{Скорочення та умовні познаки}", *_paragraphs(abbreviations)]
+        parts += [f"\\section*{{{words['abbreviations']}}}", *_paragraphs(abbreviations)]
     if is_essay(report):
-        parts += ["\\section*{Вступ}", *_paragraphs(getattr(report, "introduction", ""))]
+        parts += [f"\\section*{{{words['introduction']}}}", *_paragraphs(getattr(report, "introduction", ""))]
     else:
-        parts += ["\\section*{Мета роботи}", *_paragraphs(report.goal)]
+        parts += [f"\\section*{{{words['goal']}}}", *_paragraphs(report.goal)]
 
     main, appendices = main_and_appendices(report.sections)
     for idx, section in main:
         parts += _item_to_latex(section, str(idx), 1, by_path)
 
-    parts += ["\\section*{Висновки}", *_paragraphs(report.conclusion)]
+    parts += [f"\\section*{{{words['conclusions']}}}", *_paragraphs(report.conclusion)]
 
     refs = [r for r in (getattr(report, "bibliography", None) or []) if (r or "").strip()]
     if refs or is_essay(report):
@@ -151,6 +153,14 @@ _SPECIAL_TITLES = {
     "перелік джерел посилання": "references",
     "скорочення та умовні позначення": "abbreviations", "скорочення та умовні познаки": "abbreviations", "перелік скорочень": "abbreviations",
     "скорочення": "abbreviations",
+    # English and Italian works
+    "aim": "goal", "aim of the work": "goal", "objective": "goal", "objectives": "goal", "goal": "goal",
+    "obiettivo": "goal", "obiettivi": "goal", "scopo": "goal", "scopo dell'esperienza": "goal",
+    "introduction": "introduction", "introduzione": "introduction",
+    "conclusions": "conclusion", "conclusion": "conclusion", "conclusioni": "conclusion", "conclusione": "conclusion",
+    "references": "references", "bibliography": "references", "bibliografia": "references",
+    "riferimenti": "references", "riferimenti bibliografici": "references",
+    "abbreviations": "abbreviations", "abbreviazioni": "abbreviations", "list of abbreviations": "abbreviations",
 }
 _NOISE = re.compile(
     r"\\(maketitle|tableofcontents|newpage|clearpage|pagebreak|noindent|centering|"
@@ -537,49 +547,49 @@ def parse_latex_body(source: str, kind: str = "lab", image_ids=()) -> dict:
 
 _PREAMBLE = r"""% Згенеровано MLGR. Компілювати XeLaTeX або LuaLaTeX
 % (Overleaf: Menu -> Compiler -> XeLaTeX).
-\documentclass[14pt,a4paper]{extarticle}
+\documentclass[@@font@@pt,a4paper]{extarticle}
 \usepackage{fontspec}
 \IfFontExistsTF{Times New Roman}{\setmainfont{Times New Roman}}{%
   \IfFontExistsTF{Liberation Serif}{\setmainfont{Liberation Serif}}{\setmainfont{CMU Serif}}}
 \IfFontExistsTF{Courier New}{\setmonofont{Courier New}}{%
   \IfFontExistsTF{Liberation Mono}{\setmonofont{Liberation Mono}}{\setmonofont{CMU Typewriter Text}}}
 \usepackage{polyglossia}
-\setdefaultlanguage{ukrainian}
-\usepackage[left=30mm,right=20mm,top=20mm,bottom=20mm,headsep=5mm]{geometry}
+\setdefaultlanguage{@@language@@}
+\usepackage[@@geometry@@,headsep=5mm]{geometry}
 \usepackage{setspace}
-\onehalfspacing
+@@spacing@@
 \usepackage{indentfirst}
-\setlength{\parindent}{1.25cm}
+\setlength{\parindent}{@@indent@@cm}@@ragged@@
 \setlength{\parskip}{0pt}
 \usepackage{amsmath,amssymb}
 \usepackage{graphicx}
 \graphicspath{{images/}}
 \usepackage{listings}
-\lstset{basicstyle=\fontsize{12}{13.5}\selectfont\ttfamily, breaklines=true, columns=fullflexible,
+\lstset{basicstyle=\fontsize{@@codept@@}{@@codeline@@}\selectfont\ttfamily, breaklines=true, columns=fullflexible,
   keepspaces=true, showstringspaces=false, frame=none, xleftmargin=0pt}
 \lstdefinelanguage{JavaScript}{morekeywords={function,return,var,let,const,if,else,for,while,class,new,import,export},
   sensitive=true, morecomment=[l]{//}, morecomment=[s]{/*}{*/}, morestring=[b]", morestring=[b]'}
 \lstdefinelanguage{TypeScript}[]{JavaScript}{morekeywords={interface,type,implements}}
 \lstdefinelanguage{CSS}{sensitive=false, morecomment=[s]{/*}{*/}}
-\renewcommand{\lstlistingname}{Лістинг}
-\usepackage[labelsep=endash]{caption}
-\captionsetup[figure]{name=Рисунок}
+\renewcommand{\lstlistingname}{@@listing@@}
+\usepackage[labelsep=@@labelsep@@]{caption}
+\captionsetup[figure]{name=@@figure@@}
 \captionsetup[lstlisting]{singlelinecheck=false, justification=raggedright}
 \usepackage{titlesec}
-\titleformat{\section}{\normalfont\bfseries\filcenter}{\thesection}{0.5em}{\MakeUppercase}
-\titleformat{\subsection}{\normalfont\bfseries}{\hspace{1.25cm}\thesubsection}{0.5em}{}
+\titleformat{\section}{\normalfont\bfseries@@h1align@@}{\thesection}{0.5em}{@@upper@@}
+\titleformat{\subsection}{\normalfont\bfseries}{@@subindent@@\thesubsection}{0.5em}{}
 \titlespacing*{\section}{0pt}{0pt}{@@heading_after@@}
 \titlespacing*{\subsection}{0pt}{0pt}{@@heading_after@@}
-\titleformat{\subsubsection}{\normalfont\bfseries}{\hspace{1.25cm}\thesubsubsection}{0.5em}{}
+\titleformat{\subsubsection}{\normalfont\bfseries@@h3shape@@}{@@subindent@@\thesubsubsection}{0.5em}{}
 \titlespacing*{\subsubsection}{0pt}{0pt}{0pt}
-\captionsetup[table]{name=Таблиця, justification=raggedright, singlelinecheck=false, position=top}
+\captionsetup[table]{name=@@table@@, justification=@@tablejust@@, singlelinecheck=false, position=top}
 % Appendices: "ДОДАТОК А" with the name on the next line, always from a new page
 % (letters of ДСТУ 3008:2015: no Ґ, Є, З, І, Ї, Й, О, Ч, Ь)
-\newcommand{\ukrappendix}[1]{\ifcase#1\or А\or Б\or В\or Г\or Д\or Е\or Ж\or И\or К\or Л\or М\or Н\or П\or Р\or С\or Т\or У\or Ф\or Х\or Ц\or Ш\or Щ\or Ю\or Я\fi}
+\newcommand{\ukrappendix}[1]{@@letters@@}
 \providecommand{\sectionbreak}{}
 \makeatletter
 \g@addto@macro\appendix{%
-  \titleformat{\section}[display]{\normalfont\bfseries\filcenter}{ДОДАТОК \thesection}{0pt}{}%
+  \titleformat{\section}[display]{\normalfont\bfseries\filcenter}{@@appendix@@ \thesection}{0pt}{}%
   \renewcommand{\thesection}{\ukrappendix{\value{section}}}%
   \renewcommand{\sectionbreak}{\clearpage}}
 \makeatother
@@ -587,7 +597,7 @@ _PREAMBLE = r"""% Згенеровано MLGR. Компілювати XeLaTeX а
 \usepackage{fancyhdr}
 \pagestyle{fancy}
 \fancyhf{}
-\fancyhead[R]{\thepage}
+@@pagenumber@@
 \renewcommand{\headrulewidth}{0pt}
 \usepackage{tocloft}
 \renewcommand{\cfttoctitlefont}{\hfill\bfseries}
@@ -595,15 +605,15 @@ _PREAMBLE = r"""% Згенеровано MLGR. Компілювати XeLaTeX а
 \renewcommand{\cftsecfont}{\normalfont}
 \renewcommand{\cftsecpagefont}{\normalfont}
 \renewcommand{\cftsecleader}{\cftdotfill{\cftdotsep}}
-\renewcommand{\contentsname}{ЗМІСТ}
-\renewcommand{\refname}{ПЕРЕЛІК ПОСИЛАНЬ}
+\renewcommand{\contentsname}{@@contents@@}
+\renewcommand{\refname}{@@references_upper@@}
 @@numbering@@
 % Unnumbered sections (\section*) still go to the table of contents
 \makeatletter
 \let\mlgr@section\section
 \renewcommand{\section}{\@ifstar{\mlgr@starsection}{\mlgr@section}}
-\newcommand{\mlgr@starsection}[1]{\mlgr@section*{\MakeUppercase{#1}}\addcontentsline{toc}{section}{\MakeUppercase{#1}}}
-\renewenvironment{thebibliography}[1]{\section*{Перелік посилань}\begin{enumerate}\setlength{\itemsep}{0pt}}{\end{enumerate}}
+\newcommand{\mlgr@starsection}[1]{\mlgr@section*{@@upper@@{#1}}\addcontentsline{toc}{section}{@@upper@@{#1}}}
+\renewenvironment{thebibliography}[1]{\section*{@@references@@}\begin{enumerate}\setlength{\itemsep}{0pt}}{\end{enumerate}}
 \renewcommand{\bibitem}[1]{\item}
 \makeatother
 """
@@ -616,12 +626,13 @@ def _tex_line(text):
 def _title_page_tex(report) -> str:
     """The report's title page template (services/templates.py) as a titlepage."""
     out, last_label = [], ""
-    small = lambda text: f"{{\\fontsize{{10}}{{11}}\\selectfont {text}}}"
+    layout = doc_locale.of_report(report).layout
+    small = lambda text: f"{{\\fontsize{{{layout.hint_pt}}}{{{layout.hint_pt + 1}}}\\selectfont {text}}}"
     for el in resolve_title_page(report):
         kind = el["t"]
         if kind == "line":
             text = _tex_line(el["text"]) or "~"
-            if el["bold"] or el["size"] != 14:
+            if el["bold"] or el["size"] != layout.font_pt:
                 text = f"{{\\fontsize{{{el['size']}}}{{{round(el['size'] * 1.25)}}}\\selectfont" + \
                        ("\\bfseries " if el["bold"] else " ") + text + "}"
             out.append(f"\\centerline{{{text}}}" if el["align"] == "center" else f"\\noindent {text}\\par")
@@ -643,9 +654,48 @@ def _title_page_tex(report) -> str:
     return "\\begin{titlepage}\n" + "\n".join(out) + "\n\\end{titlepage}\n"
 
 
+_POLYGLOSSIA = {"uk": "ukrainian", "en": "english", "it": "italian"}
+_LABELSEP = {" – ": "endash", ": ": "colon", ". ": "period"}
+
+
+def _locale_values(report) -> dict:
+    """Preamble values for the report's language and formatting standard."""
+    loc = doc_locale.of_report(report)
+    words, layout = loc.text, loc.layout
+    style = doc_style(report)
+    top, _, bottom, left = layout.margins_mm
+    upper = "\\MakeUppercase" if layout.h1_upper else ""
+    letters = words["appendix_letters"]
+    references = style.references_title
+    return {
+        "font": str(layout.font_pt),
+        "language": _POLYGLOSSIA[loc.language],
+        "geometry": f"left={left}mm,right={style.right_margin_mm}mm,top={top}mm,bottom={bottom}mm",
+        "spacing": "\\doublespacing" if layout.line_spacing >= 2 else "\\onehalfspacing",
+        "indent": str(layout.indent_cm),
+        "ragged": "" if layout.justify else "\\raggedright\\setlength{\\parindent}{%scm}" % layout.indent_cm,
+        "codept": str(layout.code_pt), "codeline": f"{layout.code_pt * 1.125:.1f}",
+        "listing": words["listing"], "figure": words["figure"], "table": words["table"],
+        "labelsep": _LABELSEP.get(layout.caption_sep, "endash"),
+        "tablejust": "centering" if layout.table_caption_align == "center" else "raggedright",
+        "h1align": "\\filcenter" if layout.h1_align == "center" else "",
+        "upper": upper,
+        "subindent": "\\hspace{%scm}" % layout.indent_cm if layout.sub_indent else "",
+        "h3shape": "\\itshape" if layout.h3_italic else "",
+        "letters": "\\ifcase#1" + "".join(f"\\or {ch}" for ch in letters) + "\\fi",
+        "appendix": words["appendix"].upper() if layout.h1_upper else words["appendix"],
+        "pagenumber": "\\fancyfoot[C]{\\thepage}" if layout.page_number == "bottom-center" else "\\fancyhead[R]{\\thepage}",
+        "contents": words["contents"].upper() if layout.h1_upper else words["contents"],
+        "references": references,
+        "references_upper": references.upper() if layout.h1_upper else references,
+    }
+
+
 def build_tex_document(report, body: str) -> str:
     essay = is_essay(report)
     preamble = _PREAMBLE
+    for key, value in _locale_values(report).items():
+        preamble = preamble.replace(f"@@{key}@@", value)
     for key, value in {
         "heading_after": "\\baselineskip" if essay else "0pt",
         # \sectionbreak is already \providecommand-ed for appendices above

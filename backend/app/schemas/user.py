@@ -48,6 +48,9 @@ class AuthResponse(BaseModel):
 class Profile(BaseModel):
     """Defaults for new reports ("Мої дані"); every field is optional."""
     level: Optional[Literal["university", "school"]] = None
+    # defaults for new reports: document language and formatting standard
+    language: Optional[Literal["uk", "en", "it"]] = None
+    standard: Optional[Literal["dstu", "it", "intl"]] = None
     ministry: Optional[Short] = None
     institution: Optional[Short] = None
     city: Optional[Short] = None

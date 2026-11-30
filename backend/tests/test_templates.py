@@ -35,15 +35,29 @@ def _texts(resolved):
     return out
 
 
+# template id prefix -> (language, standard) of the report it is for
+_PREFIXES = {"dstu_en_": ("en", "dstu"), "it_it_": ("it", "it"), "it_en_": ("en", "it"),
+             "intl_en_": ("en", "intl"), "intl_it_": ("it", "intl"), "": ("uk", "dstu")}
+
+
+def _split_id(tid):
+    prefix = next(p for p in _PREFIXES if tid.startswith(p))
+    level, kind = tid[len(prefix):].split("_")
+    return level, kind, *_PREFIXES[prefix]
+
+
 @pytest.mark.parametrize("tid", list(TEMPLATES))
 def test_every_template_builds_docx_pdf_and_tex(tid, tmp_path, monkeypatch):
     monkeypatch.setenv("GENERATED_DIR", str(tmp_path))
-    level, kind = tid.split("_")
-    r = _report(level=level, kind=kind)
+    level, kind, language, standard = _split_id(tid)
+    r = _report(level=level, kind=kind, language=language, standard=standard)
     assert template_id(r) == tid
     texts = [p.text for p in Document(build_report_docx(r)).paragraphs]
+    tables = [c.text for t in Document(build_report_docx(r)).tables for row in t.rows for c in row.cells]
     assert "Ліцей № 1" in texts
-    assert any(t.startswith("Львів") for t in texts)
+    if "city" in str(TEMPLATES[tid]["title_page"]):
+        assert any(t.startswith("Львів") for t in texts)
+    assert "Петренко О. О." in "".join(texts + tables)
     assert "Ліцей № 1" in build_report_html(r)
     assert "Ліцей № 1" in build_tex_document(r, "")
     assert "Харків" not in "".join(texts) and "радіоелектроніки" not in "".join(texts)
@@ -97,8 +111,8 @@ def test_new_report_has_no_built_in_institution(client, auth_headers):
 
 def test_profile_round_trip(client, auth_headers):
     assert client.get("/auth/profile", headers=auth_headers).json() == {
-        k: None for k in ("level", "ministry", "institution", "city", "faculty", "department",
-                          "group", "student_name", "student_gender")}
+        k: None for k in ("level", "language", "standard", "ministry", "institution", "city", "faculty",
+                          "department", "group", "student_name", "student_gender")}
     body = {"level": "school", "institution": "Гімназія № 5", "city": "Київ", "group": "10-Б",
             "student_name": "Коваль І. І.", "student_gender": "f"}
     assert client.put("/auth/profile", headers=auth_headers, json=body).json()["institution"] == "Гімназія № 5"

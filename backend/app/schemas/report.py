@@ -8,6 +8,8 @@ Gender = Literal["m", "f"]
 Kind = Literal["lab", "essay", "course"]
 Level = Literal["university", "school"]
 EditorMode = Literal["form", "latex"]
+Language = Literal["uk", "en", "it"]
+Standard = Literal["dstu", "it", "intl"]
 
 # Size limits: generous for any real work (a 100-page course work is far below them), but a
 # single request can no longer fill the database or the memory of the server.
@@ -35,6 +37,9 @@ Bibliography = Annotated[list[Reference], Field(max_length=500)]
 class ReportCreate(BaseModel):
     kind: Kind = "lab"
     level: Level = "university"
+    language: Language = "uk"
+    # None: the standard that goes with the language (uk -> dstu, it -> it, en -> intl)
+    standard: Optional[Standard] = None
     title: Short
     discipline: Short
     teacher: Lines
@@ -62,6 +67,8 @@ class ReportCreate(BaseModel):
 class ReportUpdate(BaseModel):
     kind: Optional[Kind] = None
     level: Optional[Level] = None
+    language: Optional[Language] = None
+    standard: Optional[Standard] = None
     title: Optional[Short] = None
     discipline: Optional[Short] = None
     teacher: Optional[Lines] = None
@@ -90,6 +97,8 @@ class ReportResponse(BaseModel):
     id: int
     kind: str
     level: str
+    language: str = "uk"
+    standard: str = "dstu"
     title: str
     discipline: str
     teacher: str
