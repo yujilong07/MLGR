@@ -207,6 +207,8 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--f
   border-radius: 8px;
 }
 .brand-mark svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* the axolotl logo brings its own background */
+img.brand-mark { display: block; background: none; border-radius: 7px; }
 .logo-name { font-weight: 700; font-size: 1rem; letter-spacing: -0.02em; line-height: 1; }
 .logo-sub  { margin-top: 3px; font-size: 0.72rem; color: var(--fg-3); line-height: 1; }
 
