@@ -35,7 +35,7 @@ from app.services.profiles import KINDS, PRESETS, ProfileData
 
 logger = structlog.get_logger().bind(service="methodology")
 
-PROMPT_VERSION = "4"
+PROMPT_VERSION = "5"
 QUEUED, RUNNING, DONE, ERROR = "queued", "running", "done", "error"
 READING, CHECKING, WAITING = "reading", "checking", "waiting"
 STALE = timedelta(minutes=12)            # a part never takes that long: the job's process is gone
@@ -48,93 +48,93 @@ _submitted: set[int] = set()     # waiting for the executor or running
 _active_lock = Lock()
 
 # ── what MLGR can do, the only answers the model may give ──────────────────
-# The model reads the English descriptions (Cyrillic costs the model's limit three times as much);
-# the student sees the Ukrainian ones.
+# The model reads the short English descriptions (they go with every request, and Cyrillic costs
+# more tokens); the student sees the Ukrainian ones.
 
 # name -> (where in ProfileData, for the model, for the student, value type)
 SETTINGS = {
-    "font_pt": ("layout.font_pt", "body text size, pt", "кегль тексту", "int"),
-    "line_spacing": ("layout.line_spacing", "line spacing (1, 1.5, 2)", "міжрядковий інтервал", "float"),
-    "margin_top_mm": ("layout.margins_mm.0", "top margin, mm", "верхнє поле, мм", "float"),
-    "margin_right_mm": ("layout.margins_mm.1", "right margin, mm", "праве поле, мм", "float"),
-    "margin_bottom_mm": ("layout.margins_mm.2", "bottom margin, mm", "нижнє поле, мм", "float"),
-    "margin_left_mm": ("layout.margins_mm.3", "left margin, mm", "ліве поле, мм", "float"),
-    "indent_cm": ("layout.indent_cm", "paragraph first-line indent, cm", "абзацний відступ, см", "float"),
-    "justify": ("layout.justify", "text justified (false: left-aligned)", "вирівнювання за шириною", "bool"),
+    "font_pt": ("layout.font_pt", "text size pt", "кегль тексту", "int"),
+    "line_spacing": ("layout.line_spacing", "line spacing", "міжрядковий інтервал", "float"),
+    "margin_top_mm": ("layout.margins_mm.0", "top margin mm", "верхнє поле, мм", "float"),
+    "margin_right_mm": ("layout.margins_mm.1", "right margin mm", "праве поле, мм", "float"),
+    "margin_bottom_mm": ("layout.margins_mm.2", "bottom margin mm", "нижнє поле, мм", "float"),
+    "margin_left_mm": ("layout.margins_mm.3", "left margin mm", "ліве поле, мм", "float"),
+    "indent_cm": ("layout.indent_cm", "first-line indent cm", "абзацний відступ, см", "float"),
+    "justify": ("layout.justify", "justified text", "вирівнювання за шириною", "bool"),
     "h1_upper": ("layout.h1_upper", "section headings in capitals", "заголовки розділів великими літерами", "bool"),
-    "h1_align": ("layout.h1_align", "section headings: \"center\" or \"left\"", "заголовки розділів", "str"),
-    "sub_indent": ("layout.sub_indent", "subsection headings at the paragraph indent", "заголовки підрозділів з абзацного відступу", "bool"),
+    "h1_align": ("layout.h1_align", "section headings center|left", "заголовки розділів", "str"),
+    "sub_indent": ("layout.sub_indent", "subsection headings at the indent", "заголовки підрозділів з абзацного відступу", "bool"),
     "h3_italic": ("layout.h3_italic", "level-3 headings italic", "заголовки третього рівня курсивом", "bool"),
-    "caption_sep": ("layout.caption_sep", "caption separator: \" – \", \": \" or \". \"", "розділювач у підписі", "str"),
-    "table_caption_align": ("layout.table_caption_align", "table caption: \"left\", \"center\" or \"indent\" (at the paragraph indent)", "підпис таблиці", "str"),
-    "page_number": ("layout.page_number", "page number: \"top-right\" or \"bottom-center\"", "номер сторінки", "str"),
-    "code_pt": ("layout.code_pt", "code listing size, pt", "кегль коду", "int"),
-    "table_pt": ("layout.table_pt", "text size in tables, pt", "кегль у таблицях", "int"),
-    "reference_format": ("layout.reference_format", "reference list numbering: \"{n}. {text}\" or \"[{n}] {text}\"", "нумерація джерел", "str"),
-    "toc_upper": ("layout.toc_upper", "table of contents repeats capitals of section headings", "зміст великими літерами", "bool"),
-    "formula_where_indent": ("layout.formula_where_indent", "the \"where …\" line under a formula starts at the paragraph indent", "рядок «де …» з абзацного відступу", "bool"),
-    "hyphenation": ("layout.hyphenation", "word hyphenation allowed", "переноси слів", "bool"),
-    "local_numbering": ("kind.local_numbering", "figures/tables numbered within the section (2.1)", "нумерація в межах розділу", "bool"),
-    "new_page_sections": ("kind.new_page_sections", "every section and structural part starts on a new page", "розділи з нової сторінки", "bool"),
-    "h1_space_after": ("kind.h1_space_after", "blank lines after a section heading (0-4)", "порожніх рядків після заголовка розділу", "int"),
-    "sub_space_before": ("kind.sub_space_before", "blank lines before a subsection heading (0-4)", "порожніх рядків перед підрозділом", "int"),
-    "sub_space_after": ("kind.sub_space_after", "blank lines after a subsection heading (0-4)", "порожніх рядків після заголовка підрозділу", "int"),
-    "tight_headings": ("kind.tight_headings", "no blank lines between two headings in a row", "без порожніх рядків між заголовками поспіль", "bool"),
-    "spaced_blocks": ("kind.spaced_blocks", "a blank line above and below figures, formulas, tables", "порожній рядок довкола рисунків, формул, таблиць", "bool"),
-    "numbers_from_body": ("kind.numbers_from_body", "title page, task sheet, contents counted but carry no page number", "титулка й зміст без номерів сторінок", "bool"),
-    "always_references": ("kind.always_references", "the reference list is required", "перелік джерел обов’язковий", "bool"),
-    "references_title": ("kind.references_title", "reference list heading: \"references\" (Перелік посилань) or \"references_course\" (Перелік джерел посилання)", "заголовок переліку джерел", "str"),
-    "page_number_pt": ("kind.page_number_pt", "page number size, pt", "кегль номера сторінки", "int"),
+    "caption_sep": ("layout.caption_sep", "caption separator \" – \"|\": \"|\". \"", "розділювач у підписі", "str"),
+    "table_caption_align": ("layout.table_caption_align", "table caption left|center|indent", "підпис таблиці", "str"),
+    "page_number": ("layout.page_number", "page number top-right|bottom-center", "номер сторінки", "str"),
+    "code_pt": ("layout.code_pt", "code size pt", "кегль коду", "int"),
+    "table_pt": ("layout.table_pt", "table text size pt", "кегль у таблицях", "int"),
+    "reference_format": ("layout.reference_format", "reference list \"{n}. {text}\"|\"[{n}] {text}\"", "нумерація джерел", "str"),
+    "toc_upper": ("layout.toc_upper", "contents repeat heading capitals", "зміст великими літерами", "bool"),
+    "formula_where_indent": ("layout.formula_where_indent", "\"where\" line under a formula at the indent", "рядок «де …» з абзацного відступу", "bool"),
+    "hyphenation": ("layout.hyphenation", "hyphenation allowed", "переноси слів", "bool"),
+    "local_numbering": ("kind.local_numbering", "figures/tables numbered within section", "нумерація в межах розділу", "bool"),
+    "new_page_sections": ("kind.new_page_sections", "sections start on a new page", "розділи з нової сторінки", "bool"),
+    "h1_space_after": ("kind.h1_space_after", "blank lines after section heading 0-4", "порожніх рядків після заголовка розділу", "int"),
+    "sub_space_before": ("kind.sub_space_before", "blank lines before subsection heading 0-4", "порожніх рядків перед підрозділом", "int"),
+    "sub_space_after": ("kind.sub_space_after", "blank lines after subsection heading 0-4", "порожніх рядків після заголовка підрозділу", "int"),
+    "tight_headings": ("kind.tight_headings", "no blank lines between two headings", "без порожніх рядків між заголовками поспіль", "bool"),
+    "spaced_blocks": ("kind.spaced_blocks", "blank line around figures/formulas/tables", "порожній рядок довкола рисунків, формул, таблиць", "bool"),
+    "numbers_from_body": ("kind.numbers_from_body", "title, task, contents counted, no page number", "титулка й зміст без номерів сторінок", "bool"),
+    "always_references": ("kind.always_references", "reference list required", "перелік джерел обов’язковий", "bool"),
+    "references_title": ("kind.references_title", "reference heading references|references_course (Перелік джерел посилання)", "заголовок переліку джерел", "str"),
+    "page_number_pt": ("kind.page_number_pt", "page number size pt", "кегль номера сторінки", "int"),
 }
 
 # what MLGR always does: name -> (for the model, for the student)
 AUTO = {
-    "a4": ("A4 pages", "Документ має сторінки A4."),
-    "font_family": ("all text in Times New Roman", "Увесь текст — Times New Roman."),
-    "black_text": ("black text of normal weight, bold headings", "Текст чорний, звичайної жирності; заголовки напівжирні."),
-    "headings_plain": ("headings not underlined, no dot after the number", "Заголовки не підкреслюються, без крапки після номера."),
-    "section_numbering": ("sections numbered 1, 2, 3 in Arabic numerals, no dot after", "Розділи нумеруються арабськими цифрами, без крапки після номера."),
-    "sub_numbering": ("subsections and items numbered within the section: 1.1, 1.1.1", "Підрозділи й пункти нумеруються в межах розділу: 1.1, 1.1.1."),
-    "structural_unnumbered": ("introduction, conclusions, references, contents, abbreviations are not numbered", "Вступ, висновки, перелік джерел, зміст і скорочення — без номерів."),
-    "introduction_element": ("an introduction before the sections", "Вступ — окремий елемент перед розділами."),
-    "conclusions_element": ("conclusions after the sections", "Висновки — окремий елемент після розділів."),
-    "abbreviations_element": ("an optional list of abbreviations before the introduction", "Перелік скорочень — окремий елемент перед вступом (поле «Скорочення»)."),
-    "toc": ("the table of contents is made automatically, with page numbers", "Зміст складається сам, з номерами сторінок."),
-    "title_page": ("the title page comes first, by the institution's template", "Титульна сторінка — перша, за шаблоном закладу."),
-    "pages_continuous": ("pages numbered continuously in Arabic numerals, the title page counted", "Сторінки нумеруються наскрізно арабськими цифрами, титульна теж рахується."),
-    "keep_heading": ("a heading never stays alone at the bottom of a page (kept with 2+ lines)", "Заголовок не лишається внизу сторінки: переходить разом щонайменше з двома рядками тексту."),
-    "no_hyphenation": ("Word and PDF do not hyphenate words", "Word і PDF не переносять слів."),
-    "text_indent": ("the text of sections and subsections starts at the paragraph indent", "Текст розділів і підрозділів починається з абзацного відступу."),
-    "figure_caption": ("\"Figure N – Title\" centred under the figure", "Під рисунком по центру — «Рисунок N – Назва»."),
-    "figure_numbering": ("figures are numbered, a single one too", "Рисунки нумеруються; єдиний рисунок — теж."),
-    "figure_one_page": ("a figure fits on one page and is never split", "Рисунок вміщується на одну сторінку й не розривається."),
-    "table_caption": ("\"Table N – Title\" above the table", "Над таблицею — «Таблиця N – Назва»."),
-    "table_numbering": ("tables are numbered, a single one too", "Таблиці нумеруються; єдина таблиця — теж."),
-    "table_header_repeat": ("the table header row repeats on every page", "Шапка таблиці повторюється на кожній сторінці."),
-    "table_spacing": ("single line spacing in tables", "У таблицях інтервал 1,0."),
-    "formula_layout": ("a formula centred, its number in round brackets at the right margin", "Формула посередині рядка, номер у круглих дужках біля правого поля."),
-    "formula_numbering": ("formulas numbered within the section (1.1), in an appendix with its letter (A.1)", "Формули нумеруються в межах розділу (1.1), у додатку — з його літерою (А.1)."),
-    "formula_indices": ("indices and powers in formulas are uniform and smaller than the symbol", "Індекси й степені у формулах однакові й менші за символ."),
-    "listing_caption": ("code listings are captioned and numbered", "Лістинги коду підписуються й нумеруються."),
-    "references_list": ("the reference list is numbered and placed after the conclusions on a new page", "Перелік джерел нумерується й стоїть після висновків, з нової сторінки."),
-    "appendix_heading": ("appendix: \"APPENDIX A\" centred, its title on the next line", "Додаток: «ДОДАТОК А» по центру, його назва на наступному рядку."),
-    "appendix_new_page": ("every appendix starts on a new page", "Кожен додаток — з нової сторінки."),
-    "appendix_letters": ("appendices lettered by the alphabet (Ukrainian without Ґ Є З І Ї Й О Ч Ь)", "Додатки позначаються літерами абетки (українська — без Ґ, Є, З, І, Ї, Й, О, Ч, Ь)."),
-    "appendix_numbering": ("subsections, figures, tables, formulas of an appendix numbered with its letter (A.1)", "Підрозділи, рисунки, таблиці, формули додатка нумеруються з його літерою (А.1)."),
-    "appendix_pages": ("appendices are included in the page numbering", "Додатки входять до наскрізної нумерації сторінок."),
+    "a4": ("A4", "Документ має сторінки A4."),
+    "font_family": ("Times New Roman", "Увесь текст — Times New Roman."),
+    "black_text": ("black normal text, bold headings", "Текст чорний, звичайної жирності; заголовки напівжирні."),
+    "headings_plain": ("headings not underlined, no dot after number", "Заголовки не підкреслюються, без крапки після номера."),
+    "section_numbering": ("sections 1, 2, 3", "Розділи нумеруються арабськими цифрами, без крапки після номера."),
+    "sub_numbering": ("subsections/items 1.1, 1.1.1", "Підрозділи й пункти нумеруються в межах розділу: 1.1, 1.1.1."),
+    "structural_unnumbered": ("introduction, conclusions, references, contents, abbreviations unnumbered", "Вступ, висновки, перелік джерел, зміст і скорочення — без номерів."),
+    "introduction_element": ("introduction before sections", "Вступ — окремий елемент перед розділами."),
+    "conclusions_element": ("conclusions after sections", "Висновки — окремий елемент після розділів."),
+    "abbreviations_element": ("optional abbreviations list before introduction", "Перелік скорочень — окремий елемент перед вступом (поле «Скорочення»)."),
+    "toc": ("automatic contents with pages", "Зміст складається сам, з номерами сторінок."),
+    "title_page": ("title page first, by template", "Титульна сторінка — перша, за шаблоном закладу."),
+    "pages_continuous": ("continuous Arabic page numbers, title counted", "Сторінки нумеруються наскрізно арабськими цифрами, титульна теж рахується."),
+    "keep_heading": ("heading kept with 2+ lines of text", "Заголовок не лишається внизу сторінки: переходить разом щонайменше з двома рядками тексту."),
+    "no_hyphenation": ("no hyphenation", "Word і PDF не переносять слів."),
+    "text_indent": ("section text starts at the indent", "Текст розділів і підрозділів починається з абзацного відступу."),
+    "figure_caption": ("\"Figure N – Title\" centred below", "Під рисунком по центру — «Рисунок N – Назва»."),
+    "figure_numbering": ("figures numbered, a single one too", "Рисунки нумеруються; єдиний рисунок — теж."),
+    "figure_one_page": ("figure on one page, not split", "Рисунок вміщується на одну сторінку й не розривається."),
+    "table_caption": ("\"Table N – Title\" above", "Над таблицею — «Таблиця N – Назва»."),
+    "table_numbering": ("tables numbered, a single one too", "Таблиці нумеруються; єдина таблиця — теж."),
+    "table_header_repeat": ("table header repeats on each page", "Шапка таблиці повторюється на кожній сторінці."),
+    "table_spacing": ("single spacing in tables", "У таблицях інтервал 1,0."),
+    "formula_layout": ("formula centred, (number) at right margin", "Формула посередині рядка, номер у круглих дужках біля правого поля."),
+    "formula_numbering": ("formulas 1.1, in appendix A.1", "Формули нумеруються в межах розділу (1.1), у додатку — з його літерою (А.1)."),
+    "formula_indices": ("uniform smaller indices/powers", "Індекси й степені у формулах однакові й менші за символ."),
+    "listing_caption": ("code listings captioned, numbered", "Лістинги коду підписуються й нумеруються."),
+    "references_list": ("numbered reference list after conclusions, new page", "Перелік джерел нумерується й стоїть після висновків, з нової сторінки."),
+    "appendix_heading": ("\"APPENDIX A\" centred, title below", "Додаток: «ДОДАТОК А» по центру, його назва на наступному рядку."),
+    "appendix_new_page": ("appendix on a new page", "Кожен додаток — з нової сторінки."),
+    "appendix_letters": ("appendices lettered (Ukrainian without Ґ Є З І Ї Й О Ч Ь)", "Додатки позначаються літерами абетки (українська — без Ґ, Є, З, І, Ї, Й, О, Ч, Ь)."),
+    "appendix_numbering": ("appendix parts/figures/tables/formulas A.1", "Підрозділи, рисунки, таблиці, формули додатка нумеруються з його літерою (А.1)."),
+    "appendix_pages": ("appendices in page numbering", "Додатки входять до наскрізної нумерації сторінок."),
 }
 
 # what MLGR will do: name -> (for the model, for the student)
 PLANNED = {
-    "checker": ("a checker of the text: units, numbers, decimal comma, signs, references to figures/tables/sources, their order", "Буде в перевірці тексту (наступний етап): MLGR знайде такі місця й попередить."),
-    "diploma": ("thesis pieces: abstract (реферат) with counted pages/figures/tables/sources, task sheet, conclusions to each chapter", "Буде з кваліфікаційною (дипломною) роботою: реферат з підрахунком, завдання, висновки до розділів."),
-    "heading_level4": ("a 4th heading level (1.1.1.1)", "Четвертий рівень нумерації (1.1.1.1) буде додано."),
-    "figure_legend": ("explanatory data under a figure, above its caption", "Окреме поле для пояснювальних даних рисунка буде додано."),
-    "table_continuation": ("\"Continuation of table N\" above a table's continuation", "Напис «Продовження таблиці …» буде додано; поки його можна вписати у Word."),
-    "formula_unnumbered": ("leaving a formula without a number", "Можливість не нумерувати окрему формулу буде додано."),
-    "nested_lists": ("nested lists with their own indents", "Вкладені переліки з власними відступами буде додано."),
-    "abbreviations_columns": ("abbreviations sorted alphabetically in two columns", "Сортування скорочень за абеткою і два стовпці буде додано."),
-    "pdf_appendix": ("a ready document (PDF) inserted as an appendix", "Вставлення готового документа (PDF) як додатка буде додано."),
+    "checker": ("text checker: units, numbers, decimal comma, signs, references to figures/tables/sources and their order", "Буде в перевірці тексту (наступний етап): MLGR знайде такі місця й попередить."),
+    "diploma": ("thesis: abstract with counts, task sheet, chapter conclusions", "Буде з кваліфікаційною (дипломною) роботою: реферат з підрахунком, завдання, висновки до розділів."),
+    "heading_level4": ("4th heading level", "Четвертий рівень нумерації (1.1.1.1) буде додано."),
+    "figure_legend": ("explanatory data under a figure", "Окреме поле для пояснювальних даних рисунка буде додано."),
+    "table_continuation": ("\"Continuation of table N\"", "Напис «Продовження таблиці …» буде додано; поки його можна вписати у Word."),
+    "formula_unnumbered": ("formula without number", "Можливість не нумерувати окрему формулу буде додано."),
+    "nested_lists": ("nested lists", "Вкладені переліки з власними відступами буде додано."),
+    "abbreviations_columns": ("abbreviations sorted, two columns", "Сортування скорочень за абеткою і два стовпці буде додано."),
+    "pdf_appendix": ("PDF inserted as appendix", "Вставлення готового документа (PDF) як додатка буде додано."),
 }
 
 STATUS_FROM_TYPE = {"setting": "applied", "auto": "applied", "planned": "planned", "student": "student",
@@ -142,37 +142,41 @@ STATUS_FROM_TYPE = {"setting": "applied", "auto": "applied", "planned": "planned
 UNANSWERED = "Модель не розібрала це речення — прочитайте його в методичці й виконайте, якщо це вимога."
 
 
+
+
 def _catalogue() -> str:
-    settings = "\n".join(f"  {name}: {desc}" for name, (_, desc, _, _) in SETTINGS.items())
-    auto = "\n".join(f"  {name}: {desc}" for name, (desc, _) in AUTO.items())
-    planned = "\n".join(f"  {name}: {desc}" for name, (desc, _) in PLANNED.items())
-    return f"SETTINGS:\n{settings}\nAUTO:\n{auto}\nPLANNED:\n{planned}"
+    line = lambda table, at: "; ".join(f"{name}: {entry[at]}" for name, entry in table.items())
+    return f"SETTINGS: {line(SETTINGS, 1)}\nAUTO: {line(AUTO, 0)}\nPLANNED: {line(PLANNED, 0)}"
 
 
-_SYSTEM = """You classify the sentences of a university methodology (guidelines for formatting students' works) for MLGR, an app that lays such works out. The user gives numbered sentences [n].
+_SYSTEM = """Classify the numbered sentences [n] of a university methodology (rules for formatting students' works) for MLGR, an app that lays works out.
 
-EVERY sentence number must be in at least one item. Each item has "w": the first two words of its first sentence, copied exactly (this checks the numbers). Types:
-- "heading": a heading of the methodology itself.
-- "none": not an instruction: title page, authors, contents, page numbers, an example that only shows a rule stated in another sentence, a sample bibliographic entry, a sample text.
-- An instruction (a requirement, recommendation, permission or prohibition, also about content, wording, printing, signatures, deadlines; also a rule shown only by an example) gets one of:
-  "setting" + "set": {NAME: value} from SETTINGS (mm, cm, pt, true/false) - ONLY values the sentence itself states, never assumed ones (a sentence about something else sets nothing), + "kinds" (subset of "lab", "essay", "course") only if it is for some kinds of work only (lab = lab/practical/control work, essay = essay, course = course work/project/thesis);
-  "auto" + "auto": NAME, only if that AUTO entry fully covers it;
-  "planned" + "planned": NAME, only if that PLANNED entry covers it;
-  "student": depends on what the student writes or does;
-  "manual" + "note": a rule nothing above covers; note = what the student must do, a short plain sentence in the methodology's language (never a code name);
-  "info": background, or a permission that changes nothing.
-Look through AUTO and SETTINGS first: numbering of sections, subsections, figures, tables, formulas and pages, captions, contents, appendices are usually there. If unsure between auto and manual: manual. Consecutive "none" sentences (a sample list, a sample contents, a sample text) go in ONE item with a range ["a-b"], "w" = the first words of sentence a. A sentence with several rules: one item per rule, same "s", each with a short "text" restating its rule in the methodology's language.
+Every number must be in an item. Each item has "w": the first two words of its first sentence, copied. Types:
+heading: a heading of the methodology.
+none: no instruction (title page, contents, page numbers, sample entries or texts, an example of a rule stated elsewhere). Consecutive none sentences: ONE item, range ["a-b"].
+An instruction (requirement, recommendation, permission, prohibition; also about content, printing, signatures; also a rule shown only by an example) is one of:
+setting + "set": {NAME: value} from SETTINGS (mm, cm, pt, true/false), ONLY values the sentence states; + "kinds" (lab|essay|course) only if just for some kinds (lab = lab/practical/control work, course = course work/thesis);
+auto + "auto": NAME, if that AUTO entry fully covers it;
+planned + "planned": NAME, if that PLANNED entry covers it;
+student: depends on what the student writes or does;
+manual + "note": a rule nothing above covers; note = what to do, at most 10 words, in the methodology's language;
+info: background, or a permission that changes nothing.
+Check AUTO and SETTINGS first (numbering, captions, contents, appendices are there). Unsure between auto and manual: manual. Several rules in a sentence: one item per rule, same "s", each with a short "text" naming its rule. Otherwise no "text": never copy a sentence.
 
-JSON only: {"title": "<the methodology's title if shown, else \"\">", "language": "<ISO 639-1>", "items": [{"s": [n, ...] or ["a-b"], "w": "...", "type": "...", "set": {...}, "kinds": [...], "auto": "...", "planned": "...", "note": "...", "text": "..."}]}
+JSON only: {"title": "<methodology title or \"\">", "language": "<ISO 639-1>", "items": [{"s": [n] or ["a-b"], "w": "...", "type": "...", <only the keys this type needs>}]}
 
 """ + _catalogue()
 
-_PART = "Part {n} of {total}.{context}\n\n{sentences}"
-_AGAIN = "\n\nThese sentences got no item: {missing}. Return items ONLY for them (all of them)."
+_PART = "Part {n} of {total}.{context}"
+_AGAIN = "These sentences got no item before; return an item for each of them."
 
 
 class ImportFailed(Exception):
     pass
+
+
+class Truncated(Exception):
+    """The answer was cut off at its length limit."""
 
 
 # ── the model ───────────────────────────────────────────────────────────────
@@ -230,8 +234,11 @@ def _ask(prompt: str, import_id: int | None = None) -> dict:
                 messages=[{"role": "system", "content": _SYSTEM}, {"role": "user", "content": prompt}],
                 response_format={"type": "json_object"},
                 reasoning_effort="low",
-                max_completion_tokens=3500,   # the request (with the answer) must fit 8000 tokens a minute
+                max_completion_tokens=3000,   # with the request it must fit 8000 tokens a minute;
+                                              # a longer answer: the part is read in halves
             )
+            if response.choices[0].finish_reason == "length":
+                raise Truncated()
             data = json.loads(response.choices[0].message.content or "")
             if not isinstance(data, dict) or not isinstance(data.get("items", []), list):
                 raise ValueError("unexpected JSON")
@@ -271,7 +278,7 @@ def _words(text: str, n: int = 2) -> list[str]:
     return re.findall(r"\w+", text.lower())[:n]
 
 
-def _aligned(numbers: list[int], w, sentences: list[str], first: int, last: int) -> list[int] | None:
+def _aligned(numbers: list[int], w, sentences: list[str], asked: set[int]) -> list[int] | None:
     """The item's numbers checked against "w", the first words of its first sentence as the model
     copied them. A number off by a few is moved back; an item that fits nowhere is dropped
     (its sentences are then asked about again)."""
@@ -282,34 +289,52 @@ def _aligned(numbers: list[int], w, sentences: list[str], first: int, last: int)
     if fits(numbers[0]):
         return numbers
     for delta in (1, -1, 2, -2, 3, -3):
-        if first <= numbers[0] + delta <= last and fits(numbers[0] + delta):
-            return [k + delta for k in numbers if first <= k + delta <= last]
+        if numbers[0] + delta in asked and fits(numbers[0] + delta):
+            return [k + delta for k in numbers if k + delta in asked]
     return None
 
 
-def _items(answer: dict, first: int, last: int, sentences: list[str] | None = None) -> list[dict]:
-    out = []
+def _items(answer: dict, asked: list[int], sentences: list[str] | None = None) -> list[dict]:
+    """The answer's items, each with only the numbers that were asked about."""
+    out, allowed = [], set(asked)
     for item in answer.get("items") or []:
         if isinstance(item, dict):
-            numbers = _numbers(item.get("s"), first, last)
+            numbers = [k for k in _numbers(item.get("s"), asked[0], asked[-1]) if k in allowed]
             if numbers:
-                numbers = _aligned(numbers, item.get("w"), sentences, first, last)
+                numbers = _aligned(numbers, item.get("w"), sentences, allowed)
             if numbers:
                 out.append({**item, "s": numbers})
     return out
 
 
+def _classify(sentences: list[str], asked: list[int], header: str, import_id: int | None) -> dict:
+    """One request about the given sentences; an answer cut off for its length: the two halves apart."""
+    prompt = header + "\n\n" + "\n".join(f"[{k}] {sentences[k - 1]}" for k in asked)
+    try:
+        answer = _ask(prompt, import_id)
+    except Truncated:
+        if len(asked) < 2:
+            return {"items": []}           # stays unanswered, and is listed so
+        half = len(asked) // 2
+        a = _classify(sentences, asked[:half], header, import_id)
+        b = _classify(sentences, asked[half:], header, import_id)
+        return {"title": a.get("title") or b.get("title"), "language": a.get("language") or b.get("language"),
+                "items": a["items"] + b["items"]}
+    items = _items(answer, asked, sentences)
+    if len(items) < len(answer.get("items") or []):
+        logger.info("methodology_items_dropped", given=len(answer.get("items") or []), kept=len(items))
+    return {**answer, "items": items}
+
+
 def read_part(sentences: list[str], start: int, end: int, n: int, total: int, previous_section: str = "",
               import_id: int | None = None) -> dict:
-    """Every sentence of one part classified; asks again about the sentences left without an answer."""
+    """Every sentence of one part classified; asks again, about them only, for the sentences left
+    without an answer."""
     first, last = start + 1, end      # sentence numbers are 1-based through the document
     context = f" The previous part ended in the section «{previous_section}»." if previous_section else ""
-    prompt = _PART.format(n=n, total=total, context=context,
-                          sentences="\n".join(f"[{k}] {sentences[k - 1]}" for k in range(first, last + 1)))
-    answer = _ask(prompt, import_id)
-    items = _items(answer, first, last, sentences)
-    if len(items) < len(answer.get("items") or []):
-        logger.info("methodology_items_dropped", part=n, given=len(answer.get("items") or []), kept=len(items))
+    answer = _classify(sentences, list(range(first, last + 1)), _PART.format(n=n, total=total, context=context),
+                       import_id)
+    items = answer["items"]
     for _ in range(2):
         covered = {k for item in items for k in item["s"]}
         missing = [k for k in range(first, last + 1) if k not in covered]
@@ -317,8 +342,11 @@ def read_part(sentences: list[str], start: int, end: int, n: int, total: int, pr
             break
         if import_id:
             _touch(import_id, stage=CHECKING)
-        again = _ask(prompt + _AGAIN.format(missing=", ".join(map(str, missing))), import_id)
-        items += [i for i in _items(again, first, last, sentences) if set(i["s"]) & set(missing)]
+        before = [i for i in items if i.get("type") == "heading" and i["s"][0] < missing[0]]
+        section = " ".join(sentences[k - 1] for k in before[-1]["s"]) if before else previous_section
+        where = f" They are in the section «{section[:200]}»." if section else ""
+        items += _classify(sentences, missing, _PART.format(n=n, total=total, context=where) + " " + _AGAIN,
+                           import_id)["items"]
     covered = {k for item in items for k in item["s"]}
     headings = [i for i in items if i.get("type") == "heading"]
     last_section = " ".join(sentences[k - 1] for k in headings[-1]["s"]) if headings else previous_section
