@@ -6,7 +6,7 @@ import re
 
 MAX_FILE_BYTES = 15 * 1024 * 1024
 MAX_TEXT_CHARS = 400_000          # about 200 pages
-PART_CHARS = 3500          # with the prompt, well under the model's 8000 tokens a minute
+PART_CHARS = 6000          # ~2500 tokens: with the instructions and the answer, under 8000 a minute
 
 
 class TextError(ValueError):

@@ -130,7 +130,27 @@ def test_every_sentence_gets_an_answer(monkeypatch):
     assert [i["s"] for i in result["items"]] == [[11], [12], [13]] and result["missing"] == [14]
     assert result["last_section"] == RULES[2]
     assert "Part 2 of 5. The previous part ended in the section «Вступ»." in prompts[0]
-    assert "[11] " + RULES[2] in prompts[0] and "got no item: 13, 14" in prompts[1] and "got no item: 14" in prompts[2]
+    assert "[11] " + RULES[2] in prompts[0] and "[14] " in prompts[0]
+    # asked again about the missing ones only, with the section they are in
+    assert "[13] " in prompts[1] and "[14] " in prompts[1] and "[11] " not in prompts[1] and "[12] " not in prompts[1]
+    assert f"in the section «{RULES[2]}»" in prompts[1] and "got no item before" in prompts[1]
+    assert "[13] " not in prompts[2] and "[14] " in prompts[2]
+
+
+def test_an_answer_cut_off_is_read_in_halves(monkeypatch):
+    asked = []
+
+    def fake(prompt, import_id=None):
+        numbers = [int(n) for n in re.findall(r"^\[(\d+)\]", prompt, re.M)]
+        asked.append(numbers)
+        if len(numbers) > 3:
+            raise mi.Truncated()
+        return {"items": [_item(k, "info") for k in numbers]}
+
+    monkeypatch.setattr(mi, "_ask", fake)
+    result = mi.read_part(SENTENCES, 0, 10, 1, 1)
+    assert result["missing"] == [] and sorted(k for i in result["items"] for k in i["s"]) == list(range(1, 11))
+    assert asked == [list(range(1, 11)), [1, 2, 3, 4, 5], [1, 2], [3, 4, 5], [6, 7, 8, 9, 10], [6, 7], [8, 9, 10]]
 
 
 def test_numbers_are_checked_by_the_first_words():
@@ -141,7 +161,7 @@ def test_numbers_are_checked_by_the_first_words():
         _item(6, "info", w="Роботу переплітають"),                             # nowhere near: dropped
         _item(7, "info"),                                                      # nothing to check by
     ]}
-    items = mi._items(answer, first, last, SENTENCES)
+    items = mi._items(answer, list(range(first, last + 1)), SENTENCES)
     assert [i["s"] for i in items] == [[3], [5], [7]]
 
 
@@ -248,7 +268,7 @@ def test_the_daily_limit_is_waited_out_and_shown(monkeypatch, engine):
         session.commit()
         session.refresh(job)
     answers = [limit("Rate limit reached on tokens per day (TPD): Limit 200000. Please try again in 1m30s.", "90"),
-               type("R", (), {"choices": [type("C", (), {"message": type("M", (), {"content": '{"items": []}'})()})()]})()]
+               type("R", (), {"choices": [type("C", (), {"finish_reason": "stop", "message": type("M", (), {"content": '{"items": []}'})()})()]})()]
     stages, slept = [], []
 
     def complete(**kwargs):
