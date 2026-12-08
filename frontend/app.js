@@ -213,7 +213,9 @@ function docLocale(doc = {}) {
         `--code:${Y.code_pt}pt`, `--tbl:${Y.table_pt}pt`, `--h1-after:${r.h1_space_after || 0}`,
         `--sub-before:${r.sub_space_before || 0}`, `--sub-after:${r.sub_space_after || 0}`].join(';');
       const cls = [!Y.h1_upper && 'h1-plain', Y.h1_align === 'left' && 'h1-left', !Y.sub_indent && 'sub-flat',
-        Y.h3_italic && 'h3-italic', Y.table_caption_align === 'center' && 'tcap-center', !Y.justify && 'text-left',
+        Y.h3_italic && 'h3-italic', Y.table_caption_align === 'center' && 'tcap-center',
+        Y.table_caption_align === 'indent' && 'tcap-indent', !Y.justify && 'text-left',
+        Y.formula_where_indent === false && 'where-flush', r.tight_headings && 'tight',
         r.spaced_blocks && 'spaced'].filter(Boolean).join(' ');
       return { style, cls };
     },
@@ -1028,6 +1030,7 @@ let reportStandard = 'dstu';                    // formatting: 'dstu' | 'it' (It
 let reportProfileId = null;                     // the user's own format profile the report is laid out by
 let reportFormat = null;                        // its copy (format_profile); null: the built-in one of the standard
 let ownProfiles = [];                           // GET /profiles: the user's own
+let libProfiles = [];                           // and the ones made from real methodologies
 const editorLocale = () => docLocale({ language: reportLanguage, standard: reportStandard });
 const editorLetters = () => editorLocale().T.appendix_letters;
 // \section*{...} names the LaTeX mode looks for: the document's language first (used for new ones)
@@ -1215,16 +1218,34 @@ function changeLanguage(language) {
 
 /* ── format profiles (services/profiles.py): a built-in standard or the user's own rules ── */
 async function loadOwnProfiles() {
-  try { ownProfiles = (await req('GET', '/profiles')).own || []; } catch { ownProfiles = []; }
-  const group = document.getElementById('own-profiles');
-  if (!group) return;
-  group.innerHTML = ownProfiles.map(p => `<option value="p:${p.id}">${esc(p.name)}</option>`).join('');
-  group.hidden = !ownProfiles.length;
+  try {
+    const all = await req('GET', '/profiles');
+    ownProfiles = all.own || [];
+    libProfiles = all.library || [];
+  } catch { ownProfiles = []; }
+  const fill = (id, items, prefix) => {
+    const group = document.getElementById(id);
+    if (!group) return;
+    group.innerHTML = items.map(p => `<option value="${prefix}${p.id}">${esc(p.name)}</option>`).join('');
+    group.hidden = !items.length;
+  };
+  // a methodology the user already has a copy of is listed once, among their own
+  const own = new Set(ownProfiles.map(p => p.name));
+  fill('lib-profiles', libProfiles.filter(p => !own.has(p.name)), 'lib:');
+  fill('own-profiles', ownProfiles, 'p:');
   setDocLocale(reportLanguage, reportStandard, { quiet: true });
 }
 
 // The "Оформлення" select: "dstu" / "it" / "intl", or "p:<id>" for one of the user's profiles
-function chooseFormat(value) {
+async function chooseFormat(value) {
+  if (value.startsWith('lib:')) {
+    // a methodology from the library: the user's own copy of it, which they can then change
+    try {
+      const copy = await req('POST', `/profiles/library/${encodeURIComponent(value.slice(4))}`);
+      await loadOwnProfiles();
+      return chooseFormat(`p:${copy.id}`);
+    } catch (ex) { toast(ex.message, 'err'); setDocLocale(reportLanguage, reportStandard, { quiet: true }); return; }
+  }
   if (value.startsWith('p:')) {
     const profile = ownProfiles.find(p => p.id === Number(value.slice(2)));
     if (!profile) return;
@@ -1235,7 +1256,9 @@ function chooseFormat(value) {
     reportProfileId = null;
     reportFormat = null;
     setDocLocale(reportLanguage, value);
-  }
+  } else return;
+  // the formatting is kept with the report at once, like a profile saved in its form
+  if (reportId) saveReport({ quiet: true });
 }
 
 // The fields of the profile form: [path in ProfileData, label, type, options]; a string is a group title
@@ -1256,11 +1279,14 @@ const FMT_FIELDS = [
   ['layout.h3_italic', 'Пункти (третій рівень) курсивом', 'bool'],
   'Підписи, номери, джерела',
   ['layout.caption_sep', 'Підпис рисунка й таблиці', 'sel', [[' – ', 'Рисунок 1 – Назва'], [': ', 'Рисунок 1: Назва'], ['. ', 'Рисунок 1. Назва']]],
-  ['layout.table_caption_align', 'Підпис таблиці', 'sel', [['left', 'ліворуч'], ['center', 'по центру']]],
+  ['layout.table_caption_align', 'Підпис таблиці', 'sel', [['left', 'ліворуч'], ['indent', 'з абзацного відступу'], ['center', 'по центру']]],
   ['layout.page_number', 'Номер сторінки', 'sel', [['top-right', 'угорі праворуч'], ['bottom-center', 'внизу по центру']]],
   ['layout.reference_format', 'Номер джерела в переліку', 'sel', [['{n}. {text}', '1. Джерело'], ['[{n}] {text}', '[1] Джерело']]],
   ['layout.code_pt', 'Кегль коду, pt', 'num', [7, 16, 1]],
   ['layout.table_pt', 'Кегль у таблицях, pt', 'num', [7, 16, 1]],
+  ['layout.toc_upper', 'Зміст повторює великі літери заголовків', 'bool'],
+  ['layout.formula_where_indent', 'Рядок «де …» під формулою з абзацного відступу', 'bool'],
+  ['layout.hyphenation', 'Переноси слів (LaTeX)', 'bool'],
 ];
 const FMT_KIND_FIELDS = [
   ['local_numbering', 'Рисунки й таблиці нумеруються в межах розділу (2.1)', 'bool'],
@@ -1268,13 +1294,46 @@ const FMT_KIND_FIELDS = [
   ['h1_space_after', 'Порожніх рядків після заголовка розділу', 'num', [0, 4, 1]],
   ['sub_space_before', 'Порожніх рядків перед підрозділом', 'num', [0, 4, 1]],
   ['sub_space_after', 'Порожніх рядків після заголовка підрозділу', 'num', [0, 4, 1]],
+  ['tight_headings', 'Без порожніх рядків між двома заголовками поспіль', 'bool'],
   ['spaced_blocks', 'Порожній рядок до і після рисунків, формул, таблиць', 'bool'],
   ['numbers_from_body', 'Номери сторінок лише після змісту', 'bool'],
   ['always_references', 'Перелік джерел обов’язковий', 'bool'],
   ['right_margin_mm', 'Своє праве поле, мм', 'opt', [5, 60, 0.5]],
   ['page_number_pt', 'Свій кегль номера сторінки, pt', 'opt', [8, 20, 1]],
+  ['references_title', 'Заголовок переліку джерел', 'sel', [['', 'як заведено для типу роботи'], ['references', 'Перелік посилань'], ['references_course', 'Перелік джерел посилання']]],
 ];
+// what MLGR does about each instruction of a methodology (services/profiles.py, Instruction)
+const FMT_STATUS = {
+  applied: 'Виконується автоматично', check: 'Перевіряється', planned: 'Заплановано',
+  student: 'Залежить від вас', info: 'Довідка',
+};
 const FMT_FAMILIES = [['dstu', 'ДСТУ 3008:2015 (Україна)'], ['it', 'Італія (університети)'], ['intl', 'Міжнародне (APA)']];
+
+// The methodology a profile was made from: every instruction and what MLGR does about it.
+// Its text stays as written (translate="no").
+function sourceBlock(source) {
+  const list = source?.instructions || [];
+  if (!list.length) return '';
+  const count = st => list.filter(i => i.status === st).length;
+  const chips = Object.keys(FMT_STATUS).filter(count)
+    .map(st => `<button type="button" class="fmt-chip st-${st}" data-st="${st}">${esc(FMT_STATUS[st])} · ${count(st)}</button>`).join('');
+  const sections = [];
+  for (const i of list) {
+    if (sections.at(-1)?.name !== i.section) sections.push({ name: i.section, items: [] });
+    sections.at(-1).items.push(i);
+  }
+  return `<div class="fmt-source">
+      <p class="fmt-group">Методичка</p>
+      <p class="fmt-src-title" translate="no">${esc(source.title)}</p>
+      <p class="fmt-note">Усі вказівки методички (${list.length}) і що з кожною робить MLGR:</p>
+      <div class="fmt-chips"><button type="button" class="fmt-chip on" data-st="">Усі · ${list.length}</button>${chips}</div>
+      <details><summary>Показати вказівки</summary>
+        <div class="fmt-ins">${sections.map(s => `<p class="fmt-sec" translate="no">${esc(s.name)}</p><ul>${s.items.map(i => `
+          <li data-status="${i.status}"><span class="fmt-chip st-${i.status}">${esc(FMT_STATUS[i.status])}</span>
+            <div><b translate="no">${esc(i.id)}</b> <span translate="no">${esc(i.text)}</span>${i.how ? `<small translate="no">${esc(i.how)}</small>` : ''}</div></li>`).join('')}</ul>`).join('')}
+        </div></details>
+    </div>`;
+}
 
 const pathGet = (obj, path) => path.split('.').reduce((o, k) => o?.[k], obj);
 function pathSet(obj, path, value) {
@@ -1288,10 +1347,11 @@ function pathSet(obj, path, value) {
 async function openFormatEditor() {
   await loadTemplates().catch(() => {});
   const presets = DOC_TPL?.locales?.presets || {};
-  const base = reportFormat || presets[reportStandard];
+  const editing = ownProfiles.find(p => p.id === reportProfileId) || null;
+  // the profile itself (with its methodology's instructions), not the report's copy of its rules
+  const base = editing?.data || reportFormat || presets[reportStandard];
   if (!base) { toast('Не вдалося завантажити шаблони титулок', 'err'); return; }
   const draft = JSON.parse(JSON.stringify(base));
-  const editing = ownProfiles.find(p => p.id === reportProfileId) || null;
   const before = { id: reportProfileId, format: reportFormat, standard: reportStandard };
   let kind = KIND_TEXT[reportKind] ? reportKind : 'lab';
 
@@ -1301,7 +1361,7 @@ async function openFormatEditor() {
       return `<label class="check"><input type="checkbox" id="${id}" data-path="${path}" ${value ? 'checked' : ''}> ${label}</label>`;
     }
     const control = type === 'sel'
-      ? `<select id="${id}" data-path="${path}">${opt.map(([v, t]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`
+      ? `<select id="${id}" data-path="${path}">${opt.map(([v, t]) => `<option value="${esc(v)}" ${v === (value ?? '') ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`
       : `<input id="${id}" type="number" data-path="${path}" data-type="${type}" min="${opt[0]}" max="${opt[1]}" step="${opt[2]}" value="${value ?? ''}" ${type === 'opt' ? 'placeholder="як для сторінки"' : ''}>`;
     return `<div class="form-group"><label for="${id}">${label}</label>${control}</div>`;
   };
@@ -1334,6 +1394,7 @@ async function openFormatEditor() {
           <div class="form-group"><label for="fmt-family">Основа: титулка і структура</label>
             <select id="fmt-family">${FMT_FAMILIES.map(([v, t]) => `<option value="${v}" ${v === draft.family ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
         </div>
+        ${sourceBlock(draft.source)}
         ${fields(FMT_FIELDS)}
         <p class="fmt-group">Правила для типу роботи</p>
         <div class="seg" id="fmt-kind">${Object.keys(KIND_TEXT).map(k => `<button type="button" data-k="${k}" class="${k === kind ? 'on' : ''}">${esc(KIND_TEXT[k].heading)}</button>`).join('')}</div>
@@ -1367,7 +1428,7 @@ async function openFormatEditor() {
     let value;
     if (el.type === 'checkbox') value = el.checked;
     else if (el.type === 'number') value = el.value === '' ? (el.dataset.type === 'opt' ? null : undefined) : Number(el.value);
-    else value = el.value;
+    else value = el.value === '' ? null : el.value;    // a select's "as usual"
     if (value === undefined) return;
     pathSet(draft, el.dataset.path, value);
     preview();
@@ -1383,6 +1444,17 @@ async function openFormatEditor() {
       kind = k;
       form.querySelectorAll('#fmt-kind [data-k]').forEach(b => b.classList.toggle('on', b.dataset.k === k));
       form.querySelector('#fmt-kind-fields').innerHTML = kindBlock();
+      return;
+    }
+    const st = e.target.closest('[data-st]')?.dataset.st;
+    if (st !== undefined) {
+      form.querySelectorAll('[data-st]').forEach(b => b.classList.toggle('on', b.dataset.st === st));
+      form.querySelectorAll('.fmt-ins li').forEach(li => { li.hidden = !!st && li.dataset.status !== st; });
+      form.querySelectorAll('.fmt-ins .fmt-sec').forEach(h => {
+        h.hidden = ![...h.nextElementSibling.children].some(li => !li.hidden);
+      });
+      const list = form.querySelector('.fmt-source details');
+      if (list) list.open = true;
       return;
     }
     const act = e.target.closest('[data-act]')?.dataset.act;
@@ -3271,6 +3343,7 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
   const meta = doc.meta || {};
   const loc = docLocale(doc);
   const { T, up } = loc;
+  const tocUp = loc.Y.toc_upper === false ? (s => s) : up;   // ЗМІСТ in capitals or as written
   const sep = loc.Y.caption_sep;
   const rules = loc.rules(kind);           // the kind's structure rules from the format profile
   const sheet = loc.sheet(kind);
@@ -3295,11 +3368,14 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
     const place = depth === 1 ? (isApp ? 'Назва додатка' : 'Назва розділу') : depth === 2 ? 'Назва підрозділу' : 'Назва пункту';
     const title = item.title.trim() || (depth === 1 ? (isApp ? '' : `${T.section} ${label}`) : `${depth === 2 ? T.subsection : T.item} ${label}`);
     const no = k => ctx.local ? `${ctx.sec}.${++ctx.c[k]}` : String(++global[k]);
-    toc.push([isApp ? `${up(T.appendix)} ${label} ${item.title.trim()}` : `${label} ${depth === 1 ? up(title) : title}`, Math.min(depth, 3), path, label, isApp]);
+    toc.push([isApp ? `${tocUp(T.appendix)} ${label} ${item.title.trim()}` : `${label} ${depth === 1 ? tocUp(title) : title}`, Math.min(depth, 3), path, label, isApp]);
+    // a heading with nothing under it before the next heading (report_outline.py: no blank lines between them)
+    const bare = !item.blocks.some(b => b.type !== 'text' || (b.text || '').trim()) && !imagesIn(images, path).length
+      && depth < 3 && (item.subsections || []).length > 0;
 
     let html = `
         ${depth === 1 ? pagebreak : ''}
-        <div class="dv-block depth-${depth}" id="dv-${path.replaceAll('.', '-')}" data-path="${path}">
+        <div class="dv-block depth-${depth} ${bare ? 'dv-bare' : ''}" id="dv-${path.replaceAll('.', '-')}" data-path="${path}">
           ${editable ? `<div class="dv-hover">
             ${depth < 3 ? `<button data-act="sub" data-path="${path}" title="Додати ${depth === 1 ? 'підрозділ' : 'пункт'}">${ICONS.plus} ${depth === 1 ? 'Підрозділ' : 'Пункт'}</button>` : ''}
             <button data-act="addtext" data-path="${path}" title="Додати абзац тексту">${ICONS.text} Текст</button>
@@ -3318,7 +3394,9 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
       const del = editable && (b.type !== 'text' || item.blocks.length > 1)
         ? `<button class="dv-blk-del" data-act="blkdel" data-path="${path}" data-k="${k}" title="Видалити блок">${ICONS.x}</button>` : '';
       if (b.type === 'text') {
-        html += `<div class="dv-blk">${del}${textBlock(bind, 'Текст — що зроблено, які результати', b.text)}</div>`;
+        // «де …» right under a formula: the formula's legend
+        const where = item.blocks[k - 1]?.type === 'formula' && /^\s*(де|where|dove)(?=[\s:]|$)/i.test(b.text || '');
+        html += `<div class="dv-blk ${where ? 'dv-where' : ''}">${del}${textBlock(bind, 'Текст — що зроблено, які результати', b.text)}</div>`;
       } else if (b.type === 'code') {
         html += `<div class="dv-blk">${del}<p class="dv-cap-left" data-cap-of="${path}" data-sep="${esc(sep)}">${esc(loc.cap('listing', no('listing'), title))}</p>
           <pre class="dv-code" ${editAttr(bind, 'Код', 'code')}>${esc((b.code || '').replace(/\r/g, ''))}</pre></div>`;
@@ -3366,7 +3444,7 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
 
   const refs = doc.bibliography || [];
   const showRefs = (rules.always_references ?? essayLike) || refs.length > 0;
-  const refsTitle = course ? T.references_course : T.references;
+  const refsTitle = rules.references_title ? T[rules.references_title] : course ? T.references_course : T.references;
   const abbreviations = essayLike && docLines(meta.abbreviations).length;
   const front = essayLike
     ? { title: T.introduction, bind: 'doc|introduction', ph: course ? 'Вступ: актуальність, мета, задачі, об’єкт і предмет' : 'Вступ: актуальність теми, мета реферату', text: doc.introduction }
@@ -3377,9 +3455,9 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
   const apps = doc.sections.map((s, i) => s.appendix ? sectionHtml(s, i) : '').join('');
   const appToc = toc.splice(0);
   const tocRows = [
-    ...(abbreviations ? [[up(T.abbreviations), 1]] : []),
-    [up(front.title), 1], ...mainToc, [up(T.conclusions), 1],
-    ...(showRefs ? [[up(refsTitle), 1]] : []), ...appToc,
+    ...(abbreviations ? [[tocUp(T.abbreviations), 1]] : []),
+    [tocUp(front.title), 1], ...mainToc, [tocUp(T.conclusions), 1],
+    ...(showRefs ? [[tocUp(refsTitle), 1]] : []), ...appToc,
   ];
 
   return titlePage

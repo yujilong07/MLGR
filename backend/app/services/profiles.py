@@ -31,12 +31,15 @@ class LayoutSpec(BaseModel):
     sub_indent: bool                                          # level 2-3 headings at the paragraph indent
     h3_italic: bool                                           # level 3 headings bold italic (APA)
     caption_sep: Literal[" – ", ": ", ". "]                   # «Рисунок 1 – …», «Figura 1: …», «Figure 1. …»
-    table_caption_align: Literal["left", "center"]
+    table_caption_align: Literal["left", "center", "indent"]  # indent: on the left, at the paragraph indent
     page_number: Literal["top-right", "bottom-center"]
     code_pt: int = Field(ge=7, le=16)
     table_pt: int = Field(ge=7, le=16)
     hint_pt: int = Field(default=10, ge=6, le=14)             # hints under title page fields
     reference_format: Literal["{n}. {text}", "[{n}] {text}"]
+    toc_upper: bool = True                                    # ЗМІСТ repeats the capitals of section headings
+    formula_where_indent: bool = True                         # «де …» under a formula at the paragraph indent
+    hyphenation: bool = True                                  # words may be hyphenated (LaTeX; Word and PDF never do)
 
     @field_validator("margins_mm")
     @classmethod
@@ -60,6 +63,35 @@ class KindRules(BaseModel):
     always_references: bool        # the reference list is there even when empty
     right_margin_mm: Optional[float] = Field(default=None, ge=5, le=60)   # overrides the page's
     page_number_pt: Optional[int] = Field(default=None, ge=8, le=20)       # overrides the font size
+    tight_headings: bool = False   # no blank lines between two headings that follow each other
+    references_title: Optional[Literal["references", "references_course"]] = None   # else the kind's own
+
+
+Status = Literal["applied", "check", "planned", "student", "info"]
+
+
+class Instruction(BaseModel):
+    """One instruction of a methodology and what MLGR does about it.
+
+    applied — MLGR does it itself; check — MLGR checks the text and warns; planned — not yet
+    supported (`how` says when); student — depends on what the student writes or does by hand;
+    info — not a requirement (background, a permission)."""
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=20)
+    section: str = Field(default="", max_length=200)
+    text: str = Field(min_length=1, max_length=2000)
+    status: Status
+    how: str = Field(default="", max_length=600)
+
+
+class Source(BaseModel):
+    """The methodology a profile was made from: every one of its instructions, none left out."""
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=400)
+    url: str = Field(default="", max_length=500)
+    instructions: list[Instruction] = Field(default_factory=list, max_length=600)
 
 
 class ProfileData(BaseModel):
@@ -68,6 +100,7 @@ class ProfileData(BaseModel):
     family: Family
     layout: LayoutSpec
     kinds: dict[Literal["lab", "essay", "course"], KindRules]
+    source: Optional[Source] = None
 
     @field_validator("kinds")
     @classmethod
@@ -126,6 +159,11 @@ def parse(data) -> Optional[ProfileData]:
         return ProfileData.model_validate(data)
     except ValueError:
         return None
+
+
+def snapshot(data: dict) -> dict:
+    """What a report keeps of its profile: the rules, not the methodology's instruction list."""
+    return {k: v for k, v in data.items() if k != "source"}
 
 
 def public_presets() -> dict:
