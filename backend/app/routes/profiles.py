@@ -4,15 +4,18 @@ A report laid out by a profile keeps a copy of it (report.format_profile). Chang
 updates the copies in the owner's reports that use it; deleting it leaves them as they are."""
 import os
 from datetime import datetime, timezone
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlmodel import Session, func, select
 
 from app.database import get_session
 from app.limiter import limiter, get_user_email
-from app.models.report import FormatProfile, Report
+from app.models.report import FormatProfile, MethodologyImport, Report
 from app.models.user import User
-from app.schemas.profile import ProfileIn, ProfileOut, ProfileUpdate
+from app.schemas.profile import ImportOut, ProfileIn, ProfileOut, ProfileUpdate
+from app.services import methodology_import
+from app.services.methodology_text import MAX_FILE_BYTES, TextError, extract_text
 from app.services.auth_service import get_current_user
 from app.services.profile_library import LIBRARY, public_library
 from app.services.profiles import PRESETS, snapshot
@@ -78,12 +81,144 @@ def use_library_profile(request: Request, library_id: str, current_user: User = 
 def create_profile(request: Request, body: ProfileIn, current_user: User = Depends(get_current_user),
                    session: Session = Depends(get_session)):
     _check_limit(session, current_user)
+    job = own_import(session, body.import_id, current_user) if body.import_id else None
     profile = FormatProfile(user_id=current_user.id, name=body.name.strip(), family=body.data.family,
                             data=body.data.model_dump(mode="json"))
     session.add(profile)
+    session.flush()
+    if job:
+        job.profile_id = profile.id
+        session.add(job)
     session.commit()
     session.refresh(profile)
     return profile
+
+
+# ── an uploaded methodology → a profile (services/methodology_import.py) ────
+
+def own_import(session: Session, import_id: int, user: User) -> MethodologyImport:
+    job = session.exec(select(MethodologyImport).where(MethodologyImport.id == import_id,
+                                                       MethodologyImport.user_id == user.id)).first()
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Методичку не знайдено")
+    return job
+
+
+@profiles_router.post("/imports", response_model=ImportOut, status_code=status.HTTP_201_CREATED)
+@limiter.limit("5/hour;10/day", key_func=get_user_email)
+def upload_methodology(request: Request, file: UploadFile = File(...),
+                       current_user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    """The model reads the whole methodology part by part, in the background; the editor asks
+    GET /profiles/imports/{id} how far it got."""
+    data = file.file.read(MAX_FILE_BYTES + 1)
+    try:
+        text, pages = extract_text(data, file.filename or "")
+    except TextError as ex:
+        raise HTTPException(status_code=422, detail=str(ex))
+    busy = session.exec(select(MethodologyImport).where(
+        MethodologyImport.user_id == current_user.id,
+        MethodologyImport.status.in_([methodology_import.QUEUED, methodology_import.RUNNING]))).first()
+    digest = methodology_import.text_hash(text)
+    if busy:
+        if busy.text_hash == digest:
+            return busy
+        raise HTTPException(status_code=409, detail="Уже читаємо іншу методичку — дочекайтеся її")
+    job = MethodologyImport(user_id=current_user.id, text_hash=digest, filename=(file.filename or "")[:255],
+                            text=text, pages=pages)
+    # the same document was read before (by anyone): its result, without the model
+    known = session.exec(select(MethodologyImport).where(MethodologyImport.text_hash == digest,
+                                                         MethodologyImport.status == methodology_import.DONE)
+                         .order_by(MethodologyImport.updated_at.desc())).first()
+    if known:
+        job.status, job.profile, job.title = methodology_import.DONE, known.profile, known.title
+        job.parts_total = job.parts_done = known.parts_total
+    session.add(job)
+    session.commit()
+    session.refresh(job)
+    if not known:
+        methodology_import.dispatch(job.id)
+        session.refresh(job)
+    return job
+
+
+@profiles_router.get("/imports/latest", response_model=Optional[ImportOut])
+def latest_import(current_user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    """The user's last methodology not yet saved as a profile (to come back to it)."""
+    job = session.exec(select(MethodologyImport).where(MethodologyImport.user_id == current_user.id,
+                                                       MethodologyImport.profile_id.is_(None),
+                                                       MethodologyImport.dismissed.is_(False))
+                       .order_by(MethodologyImport.created_at.desc())).first()
+    if job:
+        methodology_import.resume_if_stale(job)
+    return job
+
+
+@profiles_router.get("/imports/{import_id}", response_model=ImportOut)
+def get_import(import_id: int, current_user: User = Depends(get_current_user),
+               session: Session = Depends(get_session)):
+    job = own_import(session, import_id, current_user)
+    methodology_import.resume_if_stale(job)
+    return job
+
+
+def _skipped(session: Session, job: MethodologyImport | None) -> list[dict]:
+    from app.services.methodology_text import segments
+    if not job or job.status != methodology_import.DONE:
+        return []
+    parts = methodology_import.saved_parts(job.partial)
+    if not parts:   # a known document: its reading is with an earlier import of the same text
+        for other in session.exec(select(MethodologyImport).where(MethodologyImport.text_hash == job.text_hash)
+                                  .order_by(MethodologyImport.id)):
+            parts = methodology_import.saved_parts(other.partial)
+            if parts:
+                break
+    return methodology_import.skipped_sentences(segments(job.text), parts or [])
+
+
+@profiles_router.get("/imports/{import_id}/skipped")
+def skipped_sentences(import_id: int, current_user: User = Depends(get_current_user),
+                      session: Session = Depends(get_session)):
+    """Sentences the model did not take for instructions (headings, contents, examples): the
+    student can look through them as well, so that nothing goes unseen."""
+    return _skipped(session, own_import(session, import_id, current_user))
+
+
+@profiles_router.get("/{profile_id}/skipped")
+def profile_skipped_sentences(profile_id: int, current_user: User = Depends(get_current_user),
+                              session: Session = Depends(get_session)):
+    """The same for a saved profile made from an uploaded methodology."""
+    profile = own_profile(session, profile_id, current_user)
+    job = session.exec(select(MethodologyImport).where(MethodologyImport.profile_id == profile.id,
+                                                       MethodologyImport.user_id == current_user.id)).first()
+    return _skipped(session, job)
+
+
+@profiles_router.post("/imports/{import_id}/retry", response_model=ImportOut)
+@limiter.limit("10/hour", key_func=get_user_email)
+def retry_import(request: Request, import_id: int, current_user: User = Depends(get_current_user),
+                 session: Session = Depends(get_session)):
+    """After an error: go on from the last part that was read."""
+    job = own_import(session, import_id, current_user)
+    if job.status == methodology_import.ERROR:
+        job.status, job.error = methodology_import.QUEUED, ""
+        session.add(job)
+        session.commit()
+        methodology_import.dispatch(job.id)
+        session.refresh(job)
+    return job
+
+
+@profiles_router.delete("/imports/{import_id}", status_code=status.HTTP_204_NO_CONTENT)
+def dismiss_import(import_id: int, current_user: User = Depends(get_current_user),
+                   session: Session = Depends(get_session)):
+    """The user does not want this result: it is no longer offered (it stays as a known document)."""
+    job = own_import(session, import_id, current_user)
+    if job.status in (methodology_import.QUEUED, methodology_import.RUNNING):
+        raise HTTPException(status_code=409, detail="Методичку ще читаємо")
+    job.dismissed = True
+    session.add(job)
+    session.commit()
+    return None
 
 
 @profiles_router.put("/{profile_id}", response_model=ProfileOut)

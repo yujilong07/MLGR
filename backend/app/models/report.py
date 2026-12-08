@@ -92,3 +92,29 @@ class FormatProfile(SQLModel, table=True):
     data : Any = Field(sa_column=Column(JSON, nullable=False))
     created_at : datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at : datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class MethodologyImport(SQLModel, table=True):
+    """An uploaded methodology being read by the model, part by part (services/methodology_import.py).
+
+    The extracted text and every finished part are kept, so a restart of the server resumes the
+    reading instead of losing it; a document read before (same text, same prompt version) is not
+    read again."""
+    id : Optional[int] = Field(default=None, primary_key=True)
+    user_id : int = Field(foreign_key="user.id", index=True)
+    text_hash : str = Field(max_length=64, index=True)     # sha256 of the text + prompt version
+    filename : str = Field(default="", max_length=255)
+    text : str = Field(sa_column=Column(Text, nullable=False))
+    pages : int = 0
+    status : str = Field(default="queued", max_length=10)   # queued | running | done | error
+    stage : str = Field(default="", max_length=20)          # reading | checking | waiting
+    parts_total : int = 0
+    parts_done : int = 0
+    partial : Optional[Any] = Field(default=None, sa_column=Column(JSON))   # per-part results so far
+    profile : Optional[Any] = Field(default=None, sa_column=Column(JSON))   # ProfileData when done
+    title : str = Field(default="", max_length=400)
+    error : str = Field(default="", max_length=500)
+    profile_id : Optional[int] = Field(default=None, foreign_key="formatprofile.id")   # saved as
+    dismissed : bool = False          # the user closed the result without saving it
+    created_at : datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at : datetime = Field(default_factory=lambda: datetime.now(timezone.utc), index=True)

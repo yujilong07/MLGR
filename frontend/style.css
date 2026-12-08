@@ -219,8 +219,9 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--f
 .sec-num { white-space: nowrap; }
 
 /* format profile: the select with its "Налаштувати" button, and the profile form */
-.fmt-row { display: flex; gap: 8px; align-items: center; }
-.fmt-row select { flex: 1; min-width: 0; }
+.fmt-row { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.fmt-row select { flex: 1 1 100%; min-width: 0; }
+.fmt-row .btn { padding-inline: 6px; }
 .fmt-modal { width: min(860px, calc(100vw - 32px)); max-height: calc(100vh - 48px); display: flex; flex-direction: column; }
 .fmt-modal .panel-body { overflow-y: auto; padding-bottom: 0; }
 @media (min-width: 1100px) {
@@ -233,6 +234,21 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--f
 .fmt-note { font-size: 0.8rem; color: var(--fg-3); }
 .fmt-actions { position: sticky; bottom: 0; display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 14px; padding: 12px 0 16px; background: var(--bg); border-top: 1px solid var(--border); }
 .fmt-actions .danger { margin-right: auto; color: var(--err); }
+.fmt-notice { padding: 10px 12px; border-radius: 8px; background: #fff5e0; color: #6b4600; font-size: 0.82rem; line-height: 1.45; }
+.imp-modal { width: min(560px, calc(100vw - 32px)); }
+.imp-body { gap: 12px; }
+.imp-drop { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 28px 16px; border: 1.5px dashed var(--border-strong); border-radius: 12px; cursor: pointer; color: var(--fg-2); text-align: center; transition: background var(--t), border-color var(--t); }
+.imp-drop:hover, .imp-drop.over { background: var(--bg-subtle); border-color: var(--fg-3); }
+.imp-drop .icon { width: 26px; height: 26px; }
+.imp-drop span { font-size: 0.8rem; color: var(--fg-3); }
+.imp-file { font-size: 0.8rem; color: var(--fg-3); }
+.imp-title { font-size: 0.9rem; font-weight: 600; color: var(--fg); }
+.imp-bar { height: 6px; border-radius: 999px; background: var(--bg-muted); overflow: hidden; }
+.imp-bar i { display: block; height: 100%; background: var(--fg); border-radius: inherit; transition: width 0.6s ease; }
+.imp-stage { font-size: 0.86rem; color: var(--fg); }
+.imp-error { padding: 10px 12px; border-radius: 8px; background: var(--err-bg); color: var(--err); font-size: 0.84rem; }
+.fmt-chip.st-manual { background: #fdecec; color: #a12a2a; border-color: #f3c6c6; }
+.fmt-chip.on.st-manual { box-shadow: 0 0 0 1.5px currentColor; }
 .fmt-source { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-subtle); }
 .fmt-source .fmt-group { margin-top: 0; }
 .fmt-src-title { font-size: 0.84rem; color: var(--fg); }
@@ -258,6 +274,8 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--f
   .fmt-chip.st-check { background: #13233d; color: #8db4f0; border-color: #22406b; }
   .fmt-chip.st-planned { background: #33270d; color: #f0c56b; border-color: #5a4417; }
   .fmt-chip.st-student { background: #261a3d; color: #c0a5f0; border-color: #41306a; }
+  .fmt-chip.st-manual { background: #3a1616; color: #f0a0a0; border-color: #632626; }
+  .fmt-notice { background: #33270d; color: #f0c56b; }
 }
 
 /* the axolotl logo brings its own background */
@@ -1533,3 +1551,6 @@ h3.dv-h { text-align: left; text-indent: var(--indent); }
 .dv-sign-tbl td { padding: 0 4pt; text-align: center; }
 .dv-sign-tbl td:first-child { text-align: left; white-space: nowrap; }
 .dv-sign-tbl .h td { font-size: 10pt; line-height: 12pt; }
+.fmt-ins li.skipped { grid-template-columns: 44px 1fr; }
+.fmt-ins li.skipped b { color: var(--fg-3); font-weight: 500; text-align: right; }
+.fmt-ins li.skipped.heading span { font-weight: 600; color: var(--fg); }
