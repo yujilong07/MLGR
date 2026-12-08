@@ -692,17 +692,18 @@ def _locale_values(report) -> dict:
 
 
 def build_tex_document(report, body: str) -> str:
-    essay = is_essay(report)
+    style = doc_style(report)          # the kind's rules from the report's format profile
+    after = style.h1_space_after
     preamble = _PREAMBLE
     for key, value in _locale_values(report).items():
         preamble = preamble.replace(f"@@{key}@@", value)
     for key, value in {
-        "heading_after": "\\baselineskip" if essay else "0pt",
+        "heading_after": ("0pt" if not after else "\\baselineskip" if after == 1 else f"{after}\\baselineskip"),
         # \sectionbreak is already \providecommand-ed for appendices above
-        "section_break": "\\renewcommand{\\sectionbreak}{\\clearpage}" if essay else "",
+        "section_break": "\\renewcommand{\\sectionbreak}{\\clearpage}" if style.new_page_sections else "",
         "numbering": ("\\counterwithin{figure}{section}\n\\counterwithin{table}{section}\n"
-                                  # the lstlisting counter only exists from \begin{document}
-                                  "\\AtBeginDocument{\\counterwithin{lstlisting}{section}}\n" if essay else "")
+                      # the lstlisting counter only exists from \begin{document}
+                      "\\AtBeginDocument{\\counterwithin{lstlisting}{section}}\n" if style.local_numbering else "")
                      + "\\numberwithin{equation}{section}",
     }.items():
         preamble = preamble.replace(f"@@{key}@@", value)

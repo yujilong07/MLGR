@@ -186,17 +186,37 @@ const DSTU_LAYOUT = { font_pt: 14, caption_sep: ' – ', h1_upper: true, referen
 const DEFAULT_STANDARD = { uk: 'dstu', en: 'intl', it: 'it' };
 const DATE_LOCALE = { uk: 'uk-UA', en: 'en-GB', it: 'it-IT' };
 
+// The report's format profile (services/profiles.py): its own copy, or the built-in one of its
+// standard. Until GET /templates has answered there are no presets: the ДСТУ defaults of the CSS.
 function docLocale(doc = {}) {
   const L = DOC_TPL?.locales;
   const lang = DEFAULT_STANDARD[doc.language] ? doc.language : 'uk';
-  const std = ['dstu', 'it', 'intl'].includes(doc.standard) ? doc.standard : DEFAULT_STANDARD[lang];
+  const own = doc.format_profile?.layout ? doc.format_profile : null;
+  const std = own?.family || (['dstu', 'it', 'intl'].includes(doc.standard) ? doc.standard : DEFAULT_STANDARD[lang]);
+  const P = own || L?.presets?.[std] || null;
   const T = L?.text?.[lang] || DOC_UK;
-  const Y = L?.layouts?.[std] || DSTU_LAYOUT;
+  const Y = P?.layout || L?.layouts?.[std] || DSTU_LAYOUT;
+  const rules = kind => P?.kinds?.[kind] || P?.kinds?.lab || {};
   return {
-    lang, std, T, Y, ua: lang === 'uk' && std === 'dstu',
+    lang, std, T, Y, rules, ua: lang === 'uk' && std === 'dstu',
     up: text => (Y.h1_upper ? String(text).toUpperCase() : String(text)),
     cap: (kind, n, title) => `${T[kind]} ${n}${title ? Y.caption_sep + title : ''}`,
     ref: (n, text) => Y.reference_format.replace('{n}', n).replace('{text}', text),
+    // attributes of an A4 sheet: the profile's numbers as CSS variables, its switches as classes
+    sheet(kind) {
+      if (!P) return { style: '', cls: '' };
+      const r = rules(kind);
+      const [top, right, bottom, left] = Y.margins_mm;
+      const line = Y.font_pt * 1.15 * Y.line_spacing;
+      const style = [`--fs:${Y.font_pt}pt`, `--line:${line.toFixed(2)}pt`,
+        `--pad:${top}mm ${r.right_margin_mm ?? right}mm ${bottom}mm ${left}mm`, `--indent:${Y.indent_cm}cm`,
+        `--code:${Y.code_pt}pt`, `--tbl:${Y.table_pt}pt`, `--h1-after:${r.h1_space_after || 0}`,
+        `--sub-before:${r.sub_space_before || 0}`, `--sub-after:${r.sub_space_after || 0}`].join(';');
+      const cls = [!Y.h1_upper && 'h1-plain', Y.h1_align === 'left' && 'h1-left', !Y.sub_indent && 'sub-flat',
+        Y.h3_italic && 'h3-italic', Y.table_caption_align === 'center' && 'tcap-center', !Y.justify && 'text-left',
+        r.spaced_blocks && 'spaced'].filter(Boolean).join(' ');
+      return { style, cls };
+    },
   };
 }
 const newItem = withSubs => ({ title: '', blocks: [newTextBlock()], ...(withSubs ? { subsections: [] } : {}) });
@@ -495,7 +515,8 @@ function titlePageHtml(doc, editAttr, editable) {
     if (el.t === 'push') return '<div class="dv-push"></div>';
     return '';
   }).join('');
-  return `<section class="dv-sheet dv-title std-${loc.std}">${out}</section>`;
+  const sheet = loc.sheet(doc.kind || 'lab');
+  return `<section class="dv-sheet dv-title ${sheet.cls}" style="${sheet.style}">${out}</section>`;
 }
 
 // "2025/2026": a new academic year starts in September; a bare year counts as its spring
@@ -1004,6 +1025,9 @@ let reportKind   = 'lab';                       // 'lab' | 'essay' (рефера
 let reportLevel  = 'university';                // 'university' (also college) | 'school'
 let reportLanguage = 'uk';                      // document language: 'uk' | 'en' | 'it'
 let reportStandard = 'dstu';                    // formatting: 'dstu' | 'it' (Italia) | 'intl' (APA-like)
+let reportProfileId = null;                     // the user's own format profile the report is laid out by
+let reportFormat = null;                        // its copy (format_profile); null: the built-in one of the standard
+let ownProfiles = [];                           // GET /profiles: the user's own
 const editorLocale = () => docLocale({ language: reportLanguage, standard: reportStandard });
 const editorLetters = () => editorLocale().T.appendix_letters;
 // \section*{...} names the LaTeX mode looks for: the document's language first (used for new ones)
@@ -1038,7 +1062,9 @@ async function initEditor() {
   const list = document.getElementById('institution-list');
   if (list) list.innerHTML = institutionOptions();
   document.getElementById('f-language')?.addEventListener('change', e => changeLanguage(e.target.value));
-  document.getElementById('f-standard')?.addEventListener('change', e => setDocLocale(reportLanguage, e.target.value));
+  document.getElementById('f-standard')?.addEventListener('change', e => chooseFormat(e.target.value));
+  document.getElementById('btn-fmt')?.addEventListener('click', openFormatEditor);
+  loadOwnProfiles();
   document.getElementById('f-institution')?.addEventListener('change', e => {
     const city = document.getElementById('f-city');
     if (city && !city.value) { city.value = cityOf(e.target.value) || ''; refreshLive(); }
@@ -1160,7 +1186,12 @@ function setDocLocale(language, standard, { quiet = false } = {}) {
   const lang = document.getElementById('f-language');
   const std = document.getElementById('f-standard');
   if (lang) lang.value = reportLanguage;
-  if (std) std.value = reportStandard;
+  if (std) {
+    // "copy": the report keeps the rules of a profile that has since been deleted
+    const copy = std.querySelector('option[value="copy"]');
+    if (copy) copy.hidden = !(reportFormat && !reportProfileId);
+    std.value = reportProfileId ? `p:${reportProfileId}` : reportFormat ? 'copy' : reportStandard;
+  }
   document.body.dataset.docStd = reportStandard;
   document.body.dataset.docUa = reportLanguage === 'uk' && reportStandard === 'dstu' ? '1' : '';
   const list = document.getElementById('institution-list');
@@ -1174,11 +1205,218 @@ function setDocLocale(language, standard, { quiet = false } = {}) {
 }
 
 // A new language brings its own standard, unless the user picked another one before
+// (a profile of their own included)
 function changeLanguage(language) {
   const ministry = document.getElementById('f-ministry');
   if (ministry && (!ministry.value.trim() || ministry.value === ministryFor(reportLanguage))) ministry.value = ministryFor(language);
-  const standard = reportStandard === DEFAULT_STANDARD[reportLanguage] ? DEFAULT_STANDARD[language] : reportStandard;
+  const standard = !reportFormat && reportStandard === DEFAULT_STANDARD[reportLanguage] ? DEFAULT_STANDARD[language] : reportStandard;
   setDocLocale(language, standard);
+}
+
+/* ── format profiles (services/profiles.py): a built-in standard or the user's own rules ── */
+async function loadOwnProfiles() {
+  try { ownProfiles = (await req('GET', '/profiles')).own || []; } catch { ownProfiles = []; }
+  const group = document.getElementById('own-profiles');
+  if (!group) return;
+  group.innerHTML = ownProfiles.map(p => `<option value="p:${p.id}">${esc(p.name)}</option>`).join('');
+  group.hidden = !ownProfiles.length;
+  setDocLocale(reportLanguage, reportStandard, { quiet: true });
+}
+
+// The "Оформлення" select: "dstu" / "it" / "intl", or "p:<id>" for one of the user's profiles
+function chooseFormat(value) {
+  if (value.startsWith('p:')) {
+    const profile = ownProfiles.find(p => p.id === Number(value.slice(2)));
+    if (!profile) return;
+    reportProfileId = profile.id;
+    reportFormat = profile.data;
+    setDocLocale(reportLanguage, profile.family);
+  } else if (value !== 'copy') {
+    reportProfileId = null;
+    reportFormat = null;
+    setDocLocale(reportLanguage, value);
+  }
+}
+
+// The fields of the profile form: [path in ProfileData, label, type, options]; a string is a group title
+const FMT_FIELDS = [
+  'Сторінка',
+  ['layout.margins_mm.0', 'Верхнє поле, мм', 'num', [5, 60, 0.5]],
+  ['layout.margins_mm.1', 'Праве поле, мм', 'num', [5, 60, 0.5]],
+  ['layout.margins_mm.2', 'Нижнє поле, мм', 'num', [5, 60, 0.5]],
+  ['layout.margins_mm.3', 'Ліве поле, мм', 'num', [5, 60, 0.5]],
+  ['layout.font_pt', 'Кегль тексту, pt', 'num', [8, 20, 1]],
+  ['layout.line_spacing', 'Міжрядковий інтервал', 'num', [1, 3, 0.05]],
+  ['layout.indent_cm', 'Абзацний відступ, см', 'num', [0, 3, 0.05]],
+  ['layout.justify', 'Вирівнювання тексту за шириною', 'bool'],
+  'Заголовки',
+  ['layout.h1_upper', 'Заголовки розділів великими літерами', 'bool'],
+  ['layout.h1_align', 'Заголовки розділів', 'sel', [['center', 'по центру'], ['left', 'ліворуч']]],
+  ['layout.sub_indent', 'Підрозділи й пункти з абзацного відступу', 'bool'],
+  ['layout.h3_italic', 'Пункти (третій рівень) курсивом', 'bool'],
+  'Підписи, номери, джерела',
+  ['layout.caption_sep', 'Підпис рисунка й таблиці', 'sel', [[' – ', 'Рисунок 1 – Назва'], [': ', 'Рисунок 1: Назва'], ['. ', 'Рисунок 1. Назва']]],
+  ['layout.table_caption_align', 'Підпис таблиці', 'sel', [['left', 'ліворуч'], ['center', 'по центру']]],
+  ['layout.page_number', 'Номер сторінки', 'sel', [['top-right', 'угорі праворуч'], ['bottom-center', 'внизу по центру']]],
+  ['layout.reference_format', 'Номер джерела в переліку', 'sel', [['{n}. {text}', '1. Джерело'], ['[{n}] {text}', '[1] Джерело']]],
+  ['layout.code_pt', 'Кегль коду, pt', 'num', [7, 16, 1]],
+  ['layout.table_pt', 'Кегль у таблицях, pt', 'num', [7, 16, 1]],
+];
+const FMT_KIND_FIELDS = [
+  ['local_numbering', 'Рисунки й таблиці нумеруються в межах розділу (2.1)', 'bool'],
+  ['new_page_sections', 'Кожен розділ з нової сторінки', 'bool'],
+  ['h1_space_after', 'Порожніх рядків після заголовка розділу', 'num', [0, 4, 1]],
+  ['sub_space_before', 'Порожніх рядків перед підрозділом', 'num', [0, 4, 1]],
+  ['sub_space_after', 'Порожніх рядків після заголовка підрозділу', 'num', [0, 4, 1]],
+  ['spaced_blocks', 'Порожній рядок до і після рисунків, формул, таблиць', 'bool'],
+  ['numbers_from_body', 'Номери сторінок лише після змісту', 'bool'],
+  ['always_references', 'Перелік джерел обов’язковий', 'bool'],
+  ['right_margin_mm', 'Своє праве поле, мм', 'opt', [5, 60, 0.5]],
+  ['page_number_pt', 'Свій кегль номера сторінки, pt', 'opt', [8, 20, 1]],
+];
+const FMT_FAMILIES = [['dstu', 'ДСТУ 3008:2015 (Україна)'], ['it', 'Італія (університети)'], ['intl', 'Міжнародне (APA)']];
+
+const pathGet = (obj, path) => path.split('.').reduce((o, k) => o?.[k], obj);
+function pathSet(obj, path, value) {
+  const keys = path.split('.');
+  const last = keys.pop();
+  keys.reduce((o, k) => o[k], obj)[last] = value;
+}
+
+// The profile form: what the report is laid out by now, changed field by field; the live
+// preview follows the draft. Saved as a profile of the user's own (new or the one in use).
+async function openFormatEditor() {
+  await loadTemplates().catch(() => {});
+  const presets = DOC_TPL?.locales?.presets || {};
+  const base = reportFormat || presets[reportStandard];
+  if (!base) { toast('Не вдалося завантажити шаблони титулок', 'err'); return; }
+  const draft = JSON.parse(JSON.stringify(base));
+  const editing = ownProfiles.find(p => p.id === reportProfileId) || null;
+  const before = { id: reportProfileId, format: reportFormat, standard: reportStandard };
+  let kind = KIND_TEXT[reportKind] ? reportKind : 'lab';
+
+  const input = (path, label, type, opt, value) => {
+    const id = `fmt-${path.replace(/\./g, '-')}`;
+    if (type === 'bool') {
+      return `<label class="check"><input type="checkbox" id="${id}" data-path="${path}" ${value ? 'checked' : ''}> ${label}</label>`;
+    }
+    const control = type === 'sel'
+      ? `<select id="${id}" data-path="${path}">${opt.map(([v, t]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`
+      : `<input id="${id}" type="number" data-path="${path}" data-type="${type}" min="${opt[0]}" max="${opt[1]}" step="${opt[2]}" value="${value ?? ''}" ${type === 'opt' ? 'placeholder="як для сторінки"' : ''}>`;
+    return `<div class="form-group"><label for="${id}">${label}</label>${control}</div>`;
+  };
+  const fields = (list, prefix = '') => {
+    let html = '', open = false;
+    for (const f of list) {
+      if (typeof f === 'string') {
+        if (open) html += '</div>';
+        html += `<p class="fmt-group">${esc(f)}</p><div class="fmt-grid">`;
+        open = true;
+      } else {
+        html += input(prefix + f[0], f[1], f[2], f[3], pathGet(draft, prefix + f[0]));
+      }
+    }
+    return open ? html + '</div>' : html;
+  };
+  const kindBlock = () => `<div class="fmt-grid">${FMT_KIND_FIELDS.map(f => input(`kinds.${kind}.${f[0]}`, f[1], f[2], f[3], draft.kinds[kind][f[0]])).join('')}</div>`;
+
+  const box = document.createElement('div');
+  box.className = 'modal-wrap fmt-wrap';   // docked on the left: the document stays in view
+  box.innerHTML = `
+    <form class="modal card fmt-modal" role="dialog" aria-modal="true" aria-label="Оформлення">
+      <div class="panel-head"><h2 class="panel-title">Оформлення</h2>
+        <button type="button" class="pv-icon-btn" data-close title="Закрити">${ICONS.x}</button></div>
+      <div class="panel-body">
+        <p class="fmt-note">Налаштуйте оформлення під свою методичку. Документ праворуч змінюється одразу; збережений профіль можна обирати для інших робіт.</p>
+        <div class="fmt-grid">
+          <div class="form-group"><label for="fmt-name">Назва профілю</label>
+            <input id="fmt-name" maxlength="200" value="${esc(editing?.name || '')}" placeholder="Напр.: ХНУРЕ, економіка, 2022"></div>
+          <div class="form-group"><label for="fmt-family">Основа: титулка і структура</label>
+            <select id="fmt-family">${FMT_FAMILIES.map(([v, t]) => `<option value="${v}" ${v === draft.family ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
+        </div>
+        ${fields(FMT_FIELDS)}
+        <p class="fmt-group">Правила для типу роботи</p>
+        <div class="seg" id="fmt-kind">${Object.keys(KIND_TEXT).map(k => `<button type="button" data-k="${k}" class="${k === kind ? 'on' : ''}">${esc(KIND_TEXT[k].heading)}</button>`).join('')}</div>
+        <div id="fmt-kind-fields">${kindBlock()}</div>
+        <div class="fmt-actions">
+          ${editing ? '<button type="button" class="btn btn-ghost btn-sm danger" data-act="delete">Видалити профіль</button>' : ''}
+          <button type="button" class="btn btn-ghost btn-sm" data-close>Скасувати</button>
+          ${editing ? '<button type="button" class="btn btn-secondary btn-sm" data-act="new">Зберегти як новий</button>' : ''}
+          <button type="submit" class="btn btn-primary btn-sm">${editing ? 'Зберегти зміни' : 'Зберегти профіль'}</button>
+        </div>
+      </div>
+    </form>`;
+  document.body.appendChild(box);
+  const form = box.querySelector('form');
+
+  // the document follows the draft while the form is open
+  const preview = () => { reportFormat = draft; refreshLive(); };
+  preview();
+  const close = (restore = true) => {
+    document.removeEventListener('keydown', onKey, true);
+    box.remove();
+    if (restore) { reportProfileId = before.id; reportFormat = before.format; setDocLocale(reportLanguage, before.standard); }
+  };
+  const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', onKey, true);
+
+  form.addEventListener('input', e => {
+    const el = e.target;
+    if (el.id === 'fmt-family') { draft.family = el.value; return preview(); }
+    if (!el.dataset.path) return;
+    let value;
+    if (el.type === 'checkbox') value = el.checked;
+    else if (el.type === 'number') value = el.value === '' ? (el.dataset.type === 'opt' ? null : undefined) : Number(el.value);
+    else value = el.value;
+    if (value === undefined) return;
+    pathSet(draft, el.dataset.path, value);
+    preview();
+  });
+  // the document behind can still be scrolled; a click beside the form does not throw the draft away
+  box.addEventListener('wheel', e => {
+    if (e.target === box) document.getElementById('live-pages')?.parentElement?.scrollBy(0, e.deltaY);
+  }, { passive: true });
+  box.addEventListener('click', async e => {
+    if (e.target.closest('[data-close]')) return close();
+    const k = e.target.closest('#fmt-kind [data-k]')?.dataset.k;
+    if (k) {
+      kind = k;
+      form.querySelectorAll('#fmt-kind [data-k]').forEach(b => b.classList.toggle('on', b.dataset.k === k));
+      form.querySelector('#fmt-kind-fields').innerHTML = kindBlock();
+      return;
+    }
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'new') save(true);
+    if (act === 'delete' && confirm('Видалити цей профіль? Звіти збережуть своє оформлення.')) {
+      try {
+        await req('DELETE', `/profiles/${editing.id}`);
+        await loadOwnProfiles();
+        reportProfileId = null;
+        reportFormat = before.format;
+        close(false);
+        setDocLocale(reportLanguage, reportStandard);
+        toast('Профіль видалено');
+      } catch (ex) { toast(ex.message, 'err'); }
+    }
+  });
+  form.addEventListener('submit', e => { e.preventDefault(); save(!editing); });
+
+  async function save(asNew) {
+    const name = form.querySelector('#fmt-name').value.trim();
+    if (!name) { form.querySelector('#fmt-name').focus(); toast('Вкажіть назву профілю', 'err'); return; }
+    try {
+      const saved = asNew
+        ? await req('POST', '/profiles', { name, data: draft })
+        : await req('PUT', `/profiles/${editing.id}`, { name, data: draft });
+      await loadOwnProfiles();
+      reportProfileId = saved.id;
+      reportFormat = saved.data;
+      close(false);
+      setDocLocale(reportLanguage, saved.family);
+      if (reportId) await saveReport({ quiet: true });
+      toast('Профіль збережено');
+    } catch (ex) { toast(ex.message, 'err'); }
+  }
 }
 
 function setLevel(level, { quiet = false } = {}) {
@@ -1272,6 +1510,7 @@ function currentDoc() {
   const v = id => document.getElementById(id)?.value ?? '';
   return {
     kind: reportKind, level: reportLevel, language: reportLanguage, standard: reportStandard,
+    format_profile: reportFormat,
     ministry: v('f-ministry'), institution: v('f-institution'), city: v('f-city'),
     title: v('f-title'), discipline: v('f-discipline'), group: v('f-group'),
     faculty: v('f-faculty'), department: v('f-department'),
@@ -1359,6 +1598,8 @@ async function loadReport(id) {
     fillCourseCard();
     reportImages = imgs || [];
     setMode(r.editor_mode === 'latex' ? 'latex' : 'form');
+    reportProfileId = r.profile_id ?? null;
+    reportFormat = r.format_profile ?? null;
     setDocLocale(r.language || 'uk', r.standard || 'dstu', { quiet: true });
     setLevel(r.level, { quiet: true });
     setKind(KIND_TEXT[r.kind] ? r.kind : 'lab');
@@ -2415,6 +2656,9 @@ function titlePayload() {
     level:            reportLevel,
     language:         reportLanguage,
     standard:         reportStandard,
+    // a profile of the user's own, or null for the built-in one of the standard; a report whose
+    // profile was deleted keeps its copy (the field is left out)
+    ...(reportProfileId ? { profile_id: reportProfileId } : reportFormat ? {} : { profile_id: null }),
     ministry:         v('f-ministry'),
     institution:      v('f-institution'),
     city:             v('f-city'),
@@ -3028,12 +3272,15 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
   const loc = docLocale(doc);
   const { T, up } = loc;
   const sep = loc.Y.caption_sep;
+  const rules = loc.rules(kind);           // the kind's structure rules from the format profile
+  const sheet = loc.sheet(kind);
   const editAttr = (bind, ph, k = 'line') => editable
     ? `data-bind="${bind}" data-kind="${k}" data-ph="${esc(ph)}" contenteditable="${k === 'paras' ? 'true' : PLAIN_EDIT}" spellcheck="true"`
     : `data-bind="${bind}" data-kind="${k}" data-ph="${esc(ph)}"`;
   const textBlock = (bind, ph, text) =>
     `<div class="dv-text ${hasInlineMath(text) ? 'has-math' : ''}" ${editAttr(bind, ph, 'paras')}>${mathParas(text)}</div>`;
-  const pagebreak = essayLike ? '<div class="dv-pagebreak" aria-hidden="true"><span>нова сторінка</span></div>' : '';
+  const newPages = rules.new_page_sections ?? essayLike;
+  const pagebreak = newPages ? '<div class="dv-pagebreak" aria-hidden="true"><span>нова сторінка</span></div>' : '';
   const titlePage = titlePageHtml(doc, editAttr, editable);
   const labels = sectionLabels(doc.sections, T.appendix_letters);
 
@@ -3112,13 +3359,13 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
   };
 
   const sectionHtml = (s, i) => {
-    const local = essayLike || s.appendix;
+    const local = (rules.local_numbering ?? essayLike) || s.appendix;
     const ctx = { sec: labels[i], local, c: { listing: 0, figure: 0, table: 0, formula: 0 } };
     return itemHtml(s, String(i), 1, labels[i], ctx);
   };
 
   const refs = doc.bibliography || [];
-  const showRefs = essayLike || refs.length > 0;
+  const showRefs = (rules.always_references ?? essayLike) || refs.length > 0;
   const refsTitle = course ? T.references_course : T.references;
   const abbreviations = essayLike && docLines(meta.abbreviations).length;
   const front = essayLike
@@ -3134,16 +3381,15 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
     [up(front.title), 1], ...mainToc, [up(T.conclusions), 1],
     ...(showRefs ? [[up(refsTitle), 1]] : []), ...appToc,
   ];
-  const std = `std-${loc.std}`;
 
   return titlePage
     + (course && meta.task_sheet && loc.ua ? taskSheetsHtml(doc) : '') + `
-      <section class="dv-sheet dv-toc ${std}" lang="${loc.lang}">
+      <section class="dv-sheet dv-toc ${sheet.cls}" style="${sheet.style}" lang="${loc.lang}">
         <p class="dv-toc-title">${esc(up(T.contents))}</p>
         ${tocRows.map(([t, l, path, num, isApp]) => `<p class="dv-toc-row l${l}"><span ${path !== undefined ? `data-toc-path="${path}" data-num="${num}" data-app="${isApp ? 1 : ''}"` : ''}>${esc(t)}</span><i></i></p>`).join('')}
         <p class="dv-note">Зміст складається автоматично; номери сторінок з'являться в документі (вкладка PDF).</p>
       </section>
-      <section class="dv-sheet dv-body ${std} ${essayLike ? 'is-essay' : ''} ${course ? 'is-course' : ''}" lang="${loc.lang}">
+      <section class="dv-sheet dv-body ${sheet.cls} ${essayLike ? 'is-essay' : ''} ${course ? 'is-course' : ''}" style="${sheet.style}" lang="${loc.lang}">
         ${abbreviations ? `<h1 class="dv-h">${esc(T.abbreviations)}</h1>${textBlock('meta|abbreviations', 'Термін – пояснення', meta.abbreviations)}${pagebreak}` : ''}
         <h1 class="dv-h">${esc(front.title)}</h1>
         ${textBlock(front.bind, front.ph, front.text)}

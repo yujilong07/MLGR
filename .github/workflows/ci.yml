@@ -14,6 +14,22 @@ jobs:
       redis:
         image: redis:7-alpine
         ports: ["6379:6379"]
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: lab_report_db
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/lab_report_db
+      REDIS_URL: redis://localhost:6379
+      SECRET_KEY: test-secret
+      GROQ_API_KEY: test-key
+      UPLOADS_DIR: /tmp/uploads
+      GENERATED_DIR: /tmp/generated
 
     steps:
       - uses: actions/checkout@v4
@@ -30,13 +46,15 @@ jobs:
         run: |
           pip install -r requirements.txt
 
+      # every deploy runs `alembic upgrade head` on Postgres (Dockerfile): a migration that
+      # does not apply, or cannot be rolled back, fails here instead
+      - name: Migrations on Postgres
+        working-directory: backend
+        run: |
+          alembic upgrade head
+          alembic downgrade -1
+          alembic upgrade head
+
       - name: Run tests
         working-directory: backend
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/lab_report_db
-          REDIS_URL: redis://localhost:6379
-          SECRET_KEY: test-secret
-          GROQ_API_KEY: test-key
-          UPLOADS_DIR: /tmp/uploads
-          GENERATED_DIR: /tmp/generated
         run: pytest tests/ -v

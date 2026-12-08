@@ -12,6 +12,7 @@ from app.services.auth_service import get_current_user
 from app.services.image_store import check_quota, delete_image as remove_image, is_available, ordered, save_image
 from app.limiter import limiter, get_user_email
 from app.services.locale import DEFAULT_STANDARD
+from app.routes.profiles import own_profile
 from app.services.generation import delete_files as delete_generated_files
 from app.services.latex_doc import parse_latex_body
 
@@ -33,7 +34,10 @@ def create_report(request: Request, report_data: ReportCreate, current_user: Use
     data = report_data.model_dump()
     if data["standard"] is None:
         data["standard"] = DEFAULT_STANDARD[data["language"]]
+    profile_id = data.pop("profile_id")
     new_report = Report(user_id=current_user.id, **data)
+    if profile_id is not None:
+        apply_profile(session, new_report, profile_id, current_user)
     session.add(new_report)
     session.commit()
     session.refresh(new_report)
@@ -59,8 +63,15 @@ def update_report_by_id(request: Request, id: int, report_data: ReportUpdate, cu
     if not report:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     update_fields = report_data.model_dump(exclude_unset=True)
+    profile_id = update_fields.pop("profile_id", ...)
     for field, value in update_fields.items():
         setattr(report, field, value)
+    if profile_id is None:
+        # laid out by a built-in standard again (only on an explicit null: a report whose
+        # profile was deleted keeps its copy while it is edited)
+        report.profile_id, report.format_profile = None, None
+    elif profile_id is not ...:
+        apply_profile(session, report, profile_id, current_user)
 
     warnings = []
     if report.editor_mode == "latex" and "latex_source" in update_fields:
@@ -74,6 +85,14 @@ def update_report_by_id(request: Request, id: int, report_data: ReportUpdate, cu
     session.commit()
     session.refresh(report)
     return ReportResponse.model_validate(report).model_copy(update={"latex_warnings": warnings})
+
+
+def apply_profile(session: Session, report: Report, profile_id: int, user: User):
+    """Lay the report out by the user's profile: link it and keep a copy of its rules."""
+    profile = own_profile(session, profile_id, user)
+    report.profile_id = profile.id
+    report.format_profile = profile.data
+    report.standard = profile.family
 
 
 def _apply_latex(session: Session, report: Report) -> list[str]:

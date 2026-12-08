@@ -37,31 +37,26 @@ class DocStyle:
     references_title: str
     always_references: bool
     locale: doc_locale.DocLocale = doc_locale.DocLocale("uk", "dstu")
+    sub_space_after: int = 0         # blank lines after a subsection heading
 
 
-# How each kind of work is built: (front section, local numbering, sections from a new page,
-# blank lines after a section heading, before a subsection, blank lines around blocks,
-# numbers from the body, reference list title, reference list always present)
-_KINDS = {
-    "lab":    ("goal", False, False, 0, 0, False, False, "references", False),
-    "essay":  ("introduction", True, True, 1, 0, True, True, "references", True),
-    "course": ("introduction", True, True, 2, 1, True, True, "references_course", True),
-}
+# Words of each kind of work: the front section and the reference list title
+_KIND_WORDS = {"lab": ("goal", "references"), "essay": ("introduction", "references"),
+               "course": ("introduction", "references_course")}
 
 
 def doc_style(report) -> DocStyle:
+    """The rules of the report's kind of work, from its format profile (services/profiles.py)."""
     kind = getattr(report, "kind", "lab") or "lab"
-    kind = kind if kind in _KINDS else "lab"
+    kind = kind if kind in _KIND_WORDS else "lab"
     loc = doc_locale.of_report(report)
-    front, local, new_page, h1_after, sub_before, spaced, from_body, refs, always = _KINDS[kind]
-    right, page_pt = loc.layout.margins_mm[1], loc.layout.font_pt
-    if kind == "course":
-        if loc.standard == "dstu":
-            right, page_pt = 15, 12          # the course-project методичка
-        else:
-            h1_after, sub_before = 1, 0      # laid out like an essay
-    return DocStyle(kind, loc.text[front], local, new_page, h1_after, sub_before, spaced, right, page_pt,
-                    from_body, loc.text[refs], always, loc)
+    rules = loc.kind_rules(kind)
+    front, refs = _KIND_WORDS[kind]
+    right = rules.right_margin_mm if rules.right_margin_mm is not None else loc.layout.margins_mm[1]
+    page_pt = rules.page_number_pt or loc.layout.font_pt
+    return DocStyle(kind, loc.text[front], rules.local_numbering, rules.new_page_sections, rules.h1_space_after,
+                    rules.sub_space_before, rules.spaced_blocks, doc_locale._mm(right), page_pt,
+                    rules.numbers_from_body, loc.text[refs], rules.always_references, loc, rules.sub_space_after)
 
 
 def is_essay(report) -> bool:
@@ -155,7 +150,7 @@ def iter_report_blocks(report, images=None):
         nonlocal headings, last_was_heading
         headings += 1
         before = style.sub_space_before if level > 1 and not last_was_heading else 0
-        after = style.h1_space_after if level == 1 else (1 if style.kind == "essay" else 0)
+        after = style.h1_space_after if level == 1 else style.sub_space_after
         last_was_heading = True
         return Heading(text, level, f'_Toc{headings:08d}', new_page=new_page and style.new_page_sections,
                        space_after=after, space_before=before, subtitle=subtitle,
