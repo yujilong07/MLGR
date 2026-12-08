@@ -13,6 +13,7 @@ from app.services.image_store import check_quota, delete_image as remove_image, 
 from app.limiter import limiter, get_user_email
 from app.services.locale import DEFAULT_STANDARD
 from app.routes.profiles import own_profile
+from app.services import profiles as format_profiles
 from app.services.generation import delete_files as delete_generated_files
 from app.services.latex_doc import parse_latex_body
 
@@ -91,7 +92,7 @@ def apply_profile(session: Session, report: Report, profile_id: int, user: User)
     """Lay the report out by the user's profile: link it and keep a copy of its rules."""
     profile = own_profile(session, profile_id, user)
     report.profile_id = profile.id
-    report.format_profile = profile.data
+    report.format_profile = format_profiles.snapshot(profile.data)
     report.standard = profile.family
 
 

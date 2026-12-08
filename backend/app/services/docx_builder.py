@@ -15,7 +15,7 @@ from app.services.content import split_inline
 from app.services.math_render import FormulaError, latex_to_omml
 from app.services.report_outline import (
     Figure, Formula, Heading, Listing, References, Table, Text,
-    doc_style, iter_report_blocks, text_lines,
+    doc_style, is_where_line, iter_report_blocks, text_lines,
 )
 from app.services.course_pages import (
     calendar_rows, course_words, report_meta_value, supervisors, task_fields, task_heading_lines, wants_task_sheet,
@@ -545,13 +545,16 @@ def _append_math(paragraph, latex):
         run.italic = True
 
 
-def add_paragraph_text(document, text):
+def add_paragraph_text(document, text, where_flush=False):
     """Each non-empty line becomes its own paragraph: manual line breaks inside a
     justified paragraph make Word stretch the line across the full width.
-    $...$ inside a line becomes an inline Word equation."""
+    $...$ inside a line becomes an inline Word equation. where_flush: the text follows a
+    formula and its «де …» line starts without the paragraph indent."""
     paragraph = None
-    for line in _lines(text):
+    for n, line in enumerate(_lines(text)):
         paragraph = document.add_paragraph()
+        if where_flush and n == 0 and is_where_line(line):
+            paragraph.paragraph_format.first_line_indent = Cm(0)
         for kind, value in split_inline(line):
             if kind == "math":
                 _append_math(paragraph, value)
@@ -602,9 +605,9 @@ def add_table(document, number, caption, rows, header=1, spaced=False):
     """«Таблиця 1.1 – Назва» above the table on the left (методичка), header row bold
     and repeated on continuation pages."""
     cap = document.add_paragraph()
-    cap.paragraph_format.first_line_indent = Cm(0)
-    cap.paragraph_format.alignment = (WD_ALIGN_PARAGRAPH.CENTER if _layout().table_caption_align == "center"
-                                      else WD_ALIGN_PARAGRAPH.LEFT)
+    align = _layout().table_caption_align
+    cap.paragraph_format.first_line_indent = Cm(_layout().indent_cm if align == "indent" else 0)
+    cap.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER if align == "center" else WD_ALIGN_PARAGRAPH.LEFT
     cap.paragraph_format.keep_with_next = True
     if spaced:
         cap.paragraph_format.space_before = Pt(_line_pt())
@@ -747,7 +750,8 @@ def _build_document(report, images, student_name):
                         new_page=block.new_page, space_after=block.space_after,
                         space_before=block.space_before, subtitle=block.subtitle, upper=block.upper)
         elif isinstance(block, Text):
-            add_paragraph_text(document, block.text)
+            add_paragraph_text(document, block.text,
+                               where_flush=block.after_formula and not style.locale.layout.formula_where_indent)
             pages.text(block.text)
         elif isinstance(block, Listing):
             add_listing(document, block.code, block.number, block.title)

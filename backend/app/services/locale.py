@@ -86,6 +86,9 @@ class Layout:
     table_pt: int
     hint_pt: int                 # hints under title page fields
     reference_format: str        # how a reference list entry is numbered
+    toc_upper: bool = True       # ЗМІСТ repeats the capitals of section headings
+    formula_where_indent: bool = True   # «де …» under a formula at the paragraph indent
+    hyphenation: bool = True     # LaTeX may hyphenate words
 
     @property
     def text_width_mm(self) -> float:
@@ -111,7 +114,7 @@ def layout_of(profile: "format_profiles.ProfileData") -> Layout:
     return Layout(spec.font_pt, spec.line_spacing, tuple(_mm(m) for m in spec.margins_mm), spec.indent_cm,
                   spec.justify, spec.h1_upper, spec.h1_align, spec.sub_indent, spec.h3_italic, spec.caption_sep,
                   spec.table_caption_align, spec.page_number, spec.code_pt, spec.table_pt, spec.hint_pt,
-                  spec.reference_format)
+                  spec.reference_format, spec.toc_upper, spec.formula_where_indent, spec.hyphenation)
 
 
 LAYOUTS = {name: layout_of(profile) for name, profile in format_profiles.PRESETS.items()}

@@ -115,3 +115,75 @@ def test_profile_validation_and_ownership(client, auth_headers):
 def test_templates_endpoint_gives_the_presets(client):
     presets = client.get("/templates").json()["locales"]["presets"]
     assert ProfileData.model_validate(presets["it"]) == PRESETS["it"]
+
+
+# ── a profile made from a real methodology (services/profile_library.py) ────
+
+def _nure_report(kind="essay", **kw):
+    from app.services.profile_library import LIBRARY
+    data = LIBRARY["nure-econ-2022"]["data"].model_dump(mode="json")
+    return _report(kind=kind, format_profile=data, introduction="Вступ.", bibliography=["Джерело"], sections=[
+        {"title": "Теоретичні аспекти", "blocks": [],
+         "subsections": [{"title": "Поняття", "blocks": [
+             {"type": "text", "text": "Витрати розраховують за формулою:"},
+             {"type": "formula", "latex": "П = В / З \\cdot 100"},
+             {"type": "text", "text": "де П – питома вага, %;\nВ – сума витрат, грн."},
+             {"type": "table", "caption": "Показники", "header": 1, "rows": [["Показник"], ["1"]]}]}]}], **kw)
+
+
+def test_library_profile_lists_every_instruction():
+    from app.services.profile_library import LIBRARY
+    data = LIBRARY["nure-econ-2022"]["data"]
+    ids = [i.id for i in data.source.instructions]
+    assert len(ids) == len(set(ids)) and len(ids) > 100
+    assert {i.status for i in data.source.instructions} <= {"applied", "check", "planned", "student", "info"}
+    assert all(i.how or i.status in ("applied", "info") for i in data.source.instructions)
+    assert ProfileData.model_validate(data.model_dump(mode="json")) == data
+
+
+def test_nure_profile_in_word(tmp_path, monkeypatch):
+    monkeypatch.setenv("GENERATED_DIR", str(tmp_path))
+    doc = Document(build_report_docx(_nure_report()))
+    section = doc.sections[-1]
+    assert [round(m.mm) for m in (section.top_margin, section.right_margin, section.bottom_margin,
+                                  section.left_margin)] == [25, 15, 20, 30]
+    paras = {p.text: p for p in doc.paragraphs}
+    line = Pt(14 * 1.15 * 1.5)
+    # 1 РОЗДІЛ and 1.1 right under it: no blank lines between them, two after the subsection
+    assert paras["1 ТЕОРЕТИЧНІ АСПЕКТИ"].paragraph_format.space_after == 0
+    assert abs(paras["1.1 Поняття"].paragraph_format.space_after - 2 * line) < Pt(0.1)
+    # «Таблиця 1.1 – Показники» from the paragraph indent; «де …» under the formula without it
+    assert round(paras["Таблиця 1.1 – Показники"].paragraph_format.first_line_indent.cm, 2) == 1.25
+    assert paras["де П – питома вага, %;"].paragraph_format.first_line_indent == 0
+    assert paras["В – сума витрат, грн."].paragraph_format.first_line_indent is None
+    assert "ПЕРЕЛІК ДЖЕРЕЛ ПОСИЛАННЯ" in paras
+    # ЗМІСТ in ordinary letters
+    assert any(t.startswith("1 Теоретичні аспекти") for t in paras) and any(t.startswith("Вступ") for t in paras)
+    lab = [p.text for p in Document(build_report_docx(_nure_report("lab", goal="Мета."))).paragraphs]
+    assert "ПЕРЕЛІК ДЖЕРЕЛ ПОСИЛАННЯ" in lab
+
+
+def test_nure_profile_in_pdf_and_latex():
+    r = _nure_report()
+    html = build_report_html(r)
+    assert ".table-caption { text-indent: 1.25cm; text-align: left;" in html
+    assert '<p class="where">де П – питома вага, %;</p>' in html
+    tex = build_tex_document(r, to_latex_body(r))
+    assert "\\hyphenpenalty=10000" in tex and "margin={1.25cm,0pt}" in tex
+    assert "\\noindent де П" in to_latex_body(r)
+    # the standards keep hyphenation and their table captions
+    plain = _report()
+    assert "\\hyphenpenalty" not in build_tex_document(plain, to_latex_body(plain))
+
+
+def test_library_profile_copy(client, auth_headers):
+    listed = client.get("/profiles", headers=auth_headers).json()
+    assert [p["id"] for p in listed["library"]] == ["nure-econ-2022"]
+    first = client.post("/profiles/library/nure-econ-2022", headers=auth_headers)
+    assert first.status_code == 200 and first.json()["data"]["source"]["instructions"]
+    again = client.post("/profiles/library/nure-econ-2022", headers=auth_headers).json()
+    assert again["id"] == first.json()["id"]                     # the same copy, not a new one
+    assert client.post("/profiles/library/nope", headers=auth_headers).status_code == 404
+    report = client.post("/reports", headers=auth_headers, json={**_BODY, "profile_id": again["id"]}).json()
+    assert report["format_profile"]["kinds"]["essay"]["tight_headings"] is True
+    assert "source" not in report["format_profile"]       # the report keeps the rules, not the list
