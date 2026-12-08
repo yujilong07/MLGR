@@ -1,0 +1,132 @@
+"""Format profiles: every rule of how a document is laid out, as data.
+
+A profile is what a methodology (методичка) says about formatting: the page, headings,
+captions, page numbers and, for each kind of work, the rules of its structure. The three
+built-in profiles reproduce the formatting standards MLGR always had (services/locale.py:
+ДСТУ, Italian conventions, APA-like); a user's own profiles live in the database (FormatProfile)
+and start as a copy of one of them.
+
+The words of a document (headings, captions) still come from its language; a profile only
+says how they are laid out. `family` picks the title page set and whether the Ukrainian
+course-work task sheet exists (ДСТУ only)."""
+from typing import Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+Family = Literal["dstu", "it", "intl"]
+KINDS = ("lab", "essay", "course")
+
+
+class LayoutSpec(BaseModel):
+    """The page and its typography."""
+    model_config = ConfigDict(extra="forbid")
+
+    font_pt: int = Field(ge=8, le=20)
+    line_spacing: float = Field(ge=1.0, le=3.0)
+    margins_mm: tuple[float, float, float, float]          # top, right, bottom, left
+    indent_cm: float = Field(ge=0, le=3)                      # first line of a paragraph
+    justify: bool                                             # justified (else left-aligned)
+    h1_upper: bool                                            # «1 ХІД РОБОТИ»
+    h1_align: Literal["center", "left"]
+    sub_indent: bool                                          # level 2-3 headings at the paragraph indent
+    h3_italic: bool                                           # level 3 headings bold italic (APA)
+    caption_sep: Literal[" – ", ": ", ". "]                   # «Рисунок 1 – …», «Figura 1: …», «Figure 1. …»
+    table_caption_align: Literal["left", "center"]
+    page_number: Literal["top-right", "bottom-center"]
+    code_pt: int = Field(ge=7, le=16)
+    table_pt: int = Field(ge=7, le=16)
+    hint_pt: int = Field(default=10, ge=6, le=14)             # hints under title page fields
+    reference_format: Literal["{n}. {text}", "[{n}] {text}"]
+
+    @field_validator("margins_mm")
+    @classmethod
+    def _margins(cls, value):
+        if any(not 5 <= m <= 60 for m in value):
+            raise ValueError("Поля сторінки мають бути від 5 до 60 мм")
+        return value
+
+
+class KindRules(BaseModel):
+    """How one kind of work (lab / essay / course) is structured."""
+    model_config = ConfigDict(extra="forbid")
+
+    local_numbering: bool          # figures, tables, listings numbered within the section (2.1)
+    new_page_sections: bool        # every section starts on a new page
+    h1_space_after: int = Field(ge=0, le=4)     # blank lines after a section heading
+    sub_space_before: int = Field(ge=0, le=4)   # blank lines before a subsection that follows text
+    sub_space_after: int = Field(default=0, ge=0, le=4)    # blank lines after a subsection heading
+    spaced_blocks: bool            # a blank line around figures, formulas and tables
+    numbers_from_body: bool        # title page, task sheet and contents carry no page number
+    always_references: bool        # the reference list is there even when empty
+    right_margin_mm: Optional[float] = Field(default=None, ge=5, le=60)   # overrides the page's
+    page_number_pt: Optional[int] = Field(default=None, ge=8, le=20)       # overrides the font size
+
+
+class ProfileData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    family: Family
+    layout: LayoutSpec
+    kinds: dict[Literal["lab", "essay", "course"], KindRules]
+
+    @field_validator("kinds")
+    @classmethod
+    def _all_kinds(cls, value):
+        missing = [k for k in KINDS if k not in value]
+        if missing:
+            raise ValueError(f"Немає правил для: {', '.join(missing)}")
+        return value
+
+
+# ── built-in profiles: exactly the formatting MLGR had before profiles ──────
+
+_LAB = dict(local_numbering=False, new_page_sections=False, h1_space_after=0, sub_space_before=0,
+            spaced_blocks=False, numbers_from_body=False, always_references=False)
+_ESSAY = dict(local_numbering=True, new_page_sections=True, h1_space_after=1, sub_space_before=0,
+              sub_space_after=1, spaced_blocks=True, numbers_from_body=True, always_references=True)
+# the course-project методичка (ХНУРЕ): 2 blank lines after a section heading, 1 before a
+# subsection, right margin 15 mm, page numbers in 12 pt
+_COURSE_DSTU = dict(_ESSAY, h1_space_after=2, sub_space_before=1, sub_space_after=0, right_margin_mm=15,
+                    page_number_pt=12)
+_COURSE = dict(_ESSAY, sub_space_after=0)
+
+PRESETS: dict[str, ProfileData] = {
+    "dstu": ProfileData(
+        family="dstu",
+        layout=LayoutSpec(font_pt=14, line_spacing=1.5, margins_mm=(20, 20, 20, 30), indent_cm=1.25,
+                          justify=True, h1_upper=True, h1_align="center", sub_indent=True, h3_italic=False,
+                          caption_sep=" – ", table_caption_align="left", page_number="top-right",
+                          code_pt=12, table_pt=12, hint_pt=10, reference_format="{n}. {text}"),
+        kinds={"lab": KindRules(**_LAB), "essay": KindRules(**_ESSAY), "course": KindRules(**_COURSE_DSTU)},
+    ),
+    "it": ProfileData(
+        family="it",
+        layout=LayoutSpec(font_pt=12, line_spacing=1.5, margins_mm=(25, 25, 25, 25), indent_cm=0.5,
+                          justify=True, h1_upper=False, h1_align="left", sub_indent=False, h3_italic=False,
+                          caption_sep=": ", table_caption_align="center", page_number="bottom-center",
+                          code_pt=10, table_pt=11, hint_pt=9, reference_format="[{n}] {text}"),
+        kinds={"lab": KindRules(**_LAB), "essay": KindRules(**_ESSAY), "course": KindRules(**_COURSE)},
+    ),
+    "intl": ProfileData(
+        family="intl",
+        layout=LayoutSpec(font_pt=12, line_spacing=2.0, margins_mm=(25.4, 25.4, 25.4, 25.4), indent_cm=1.27,
+                          justify=False, h1_upper=False, h1_align="center", sub_indent=False, h3_italic=True,
+                          caption_sep=". ", table_caption_align="left", page_number="top-right",
+                          code_pt=10, table_pt=11, hint_pt=9, reference_format="[{n}] {text}"),
+        kinds={"lab": KindRules(**_LAB), "essay": KindRules(**_ESSAY), "course": KindRules(**_COURSE)},
+    ),
+}
+
+
+def parse(data) -> Optional[ProfileData]:
+    """A stored profile (a report's snapshot); None when it is missing or no longer valid."""
+    if not isinstance(data, dict):
+        return None
+    try:
+        return ProfileData.model_validate(data)
+    except ValueError:
+        return None
+
+
+def public_presets() -> dict:
+    return {name: profile.model_dump(mode="json") for name, profile in PRESETS.items()}

@@ -15,6 +15,10 @@ class Report(SQLModel,table = True):
     # see services/locale.py
     language: str = Field(default="uk", max_length=2)
     standard: str = Field(default="dstu", max_length=8)
+    # the user's format profile it was laid out with, and a copy of it (services/profiles.py):
+    # the copy keeps the report as it was even if the profile is deleted
+    profile_id: Optional[int] = Field(default=None, foreign_key="formatprofile.id")
+    format_profile: Optional[Any] = Field(default=None, sa_column=Column(JSON))
     title :str
     discipline: str
     teacher : str
@@ -76,3 +80,15 @@ class GeneratedFile(SQLModel, table=True):
     size : int = Field(default=0)
     data : bytes = Field(sa_column=Column(LargeBinary, nullable=False))
     created_at : datetime = Field(default_factory=lambda: datetime.now(timezone.utc), index=True)
+
+
+class FormatProfile(SQLModel, table=True):
+    """A user's own format profile: what their methodology says about formatting
+    (services/profiles.py ProfileData). The built-in ones (ДСТУ, Italy, APA) are not stored."""
+    id : Optional[int] = Field(default=None, primary_key=True)
+    user_id : int = Field(foreign_key="user.id", index=True)
+    name : str = Field(max_length=200)
+    family : str = Field(max_length=8)
+    data : Any = Field(sa_column=Column(JSON, nullable=False))
+    created_at : datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at : datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

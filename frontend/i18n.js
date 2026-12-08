@@ -118,7 +118,7 @@
   // editing controls placed on the document sheets: those are interface
   const SHEET_UI = '.dv-hover, .dv-fig-tools, .dv-note, .dv-pagebreak, .dv-add, .dv-blk-del, .dv-fig-lost, .dv-f-empty, .dv-add-gap';
   // data-type / data-fx-type / data-inline: text the landing page types out or renders with formulas
-  const ATTRS = ['placeholder', 'title', 'aria-label', 'alt', 'data-ph', 'data-words', 'data-tip', 'data-type', 'data-fx-type', 'data-inline'];
+  const ATTRS = ['placeholder', 'title', 'aria-label', 'alt', 'label', 'data-ph', 'data-words', 'data-tip', 'data-type', 'data-fx-type', 'data-inline'];
 
   function isDocumentText(el) {
     return el.closest(SHEET) && !el.closest(SHEET_UI);
