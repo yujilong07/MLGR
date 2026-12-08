@@ -67,14 +67,15 @@ class KindRules(BaseModel):
     references_title: Optional[Literal["references", "references_course"]] = None   # else the kind's own
 
 
-Status = Literal["applied", "check", "planned", "student", "info"]
+Status = Literal["applied", "check", "planned", "student", "manual", "info"]
 
 
 class Instruction(BaseModel):
     """One instruction of a methodology and what MLGR does about it.
 
     applied — MLGR does it itself; check — MLGR checks the text and warns; planned — not yet
-    supported (`how` says when); student — depends on what the student writes or does by hand;
+    supported (`how` says when); student — depends on what the student writes or does;
+    manual — a formatting rule MLGR does not follow, to be done by hand in Word;
     info — not a requirement (background, a permission)."""
     model_config = ConfigDict(extra="forbid")
 
@@ -91,7 +92,9 @@ class Source(BaseModel):
 
     title: str = Field(min_length=1, max_length=400)
     url: str = Field(default="", max_length=500)
-    instructions: list[Instruction] = Field(default_factory=list, max_length=600)
+    instructions: list[Instruction] = Field(default_factory=list, max_length=2000)
+    sentences: int = Field(default=0, ge=0)   # an uploaded one: sentences read
+    skipped: int = Field(default=0, ge=0)     # of them not instructions (headings, contents, examples)
 
 
 class ProfileData(BaseModel):

@@ -1066,7 +1066,8 @@ async function initEditor() {
   if (list) list.innerHTML = institutionOptions();
   document.getElementById('f-language')?.addEventListener('change', e => changeLanguage(e.target.value));
   document.getElementById('f-standard')?.addEventListener('change', e => chooseFormat(e.target.value));
-  document.getElementById('btn-fmt')?.addEventListener('click', openFormatEditor);
+  document.getElementById('btn-fmt')?.addEventListener('click', () => openFormatEditor());
+  document.getElementById('btn-import')?.addEventListener('click', openImportDialog);
   loadOwnProfiles();
   document.getElementById('f-institution')?.addEventListener('change', e => {
     const city = document.getElementById('f-city');
@@ -1226,7 +1227,7 @@ async function loadOwnProfiles() {
   const fill = (id, items, prefix) => {
     const group = document.getElementById(id);
     if (!group) return;
-    group.innerHTML = items.map(p => `<option value="${prefix}${p.id}">${esc(p.name)}</option>`).join('');
+    group.innerHTML = items.map(p => `<option value="${prefix}${p.id}" translate="no">${esc(p.name)}</option>`).join('');
     group.hidden = !items.length;
   };
   // a methodology the user already has a copy of is listed once, among their own
@@ -1305,13 +1306,148 @@ const FMT_KIND_FIELDS = [
 // what MLGR does about each instruction of a methodology (services/profiles.py, Instruction)
 const FMT_STATUS = {
   applied: 'Виконується автоматично', check: 'Перевіряється', planned: 'Заплановано',
-  student: 'Залежить від вас', info: 'Довідка',
+  student: 'Залежить від вас', manual: 'Зробіть вручну', info: 'Довідка',
 };
+
+/* ── an uploaded methodology: the model reads all of it, part by part (methodology_import.py) ── */
+let importPoll = null;
+
+async function uploadMethodology(file) {
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch(`${API_URL}/profiles/imports`, {
+    method: 'POST', headers: { Authorization: `Bearer ${auth.token()}` }, body: fd,
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(Array.isArray(body.detail) ? body.detail[0]?.msg : (body.detail || 'Не вдалося завантажити файл'));
+  return body;
+}
+
+async function openImportDialog() {
+  let job = await req('GET', '/profiles/imports/latest').catch(() => null);
+  const box = document.createElement('div');
+  box.className = 'modal-wrap';
+  box.innerHTML = `
+    <div class="modal card imp-modal" role="dialog" aria-modal="true" aria-label="Методичка">
+      <div class="panel-head"><h2 class="panel-title">Оформлення за вашою методичкою</h2>
+        <button type="button" class="pv-icon-btn" data-close title="Закрити">${ICONS.x}</button></div>
+      <div class="panel-body imp-body"></div>
+    </div>`;
+  document.body.appendChild(box);
+  const body = box.querySelector('.imp-body');
+  let timer = null;
+  const close = () => { clearTimeout(timer); document.removeEventListener('keydown', onKey, true); box.remove(); watchImport(job); };
+  const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', onKey, true);
+  clearInterval(importPoll);
+
+  const pick = () => {
+    body.innerHTML = `
+      <p class="fmt-note">Завантажте методичні вказівки свого закладу (PDF з текстом або DOCX, до 15 МБ). Модель прочитає документ повністю, речення за реченням, і випише всі вказівки. Для кожної ви побачите, що з нею робить MLGR, а решту речень (заголовки, зміст, приклади) теж можна переглянути. Документ на 25–30 сторінок читається до 20 хвилин: безкоштовна модель має ліміт на хвилину. Вікно можна закрити — результат чекатиме тут.</p>
+      <label class="imp-drop"><input type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg><b>Оберіть файл</b><span>або перетягніть його сюди</span></label>`;
+    const drop = body.querySelector('.imp-drop');
+    const input = drop.querySelector('input');
+    const send = async file => {
+      if (!file) return;
+      body.innerHTML = '<p class="fmt-note">Завантажуємо й дістаємо текст…</p>';
+      try { job = await uploadMethodology(file); show(); } catch (ex) { toast(ex.message, 'err'); pick(); }
+    };
+    input.addEventListener('change', () => send(input.files[0]));
+    drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+    drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); send(e.dataTransfer.files[0]); });
+  };
+
+  const show = () => {
+    clearTimeout(timer);
+    if (!job) return pick();
+    const name = `<p class="imp-file" translate="no">${esc(job.filename || 'методичка')}${job.pages ? ` · ${job.pages} с.` : ''}</p>`;
+    if (job.status === 'done') {
+      const list = job.profile?.source?.instructions || [];
+      const count = st => list.filter(i => i.status === st).length;
+      body.innerHTML = `${name}
+        <p class="imp-title" translate="no">${esc(job.title || '')}</p>
+        <p class="fmt-note">Прочитано${job.profile?.source?.sentences ? ` речень: ${job.profile.source.sentences}` : ''}. Вказівок: ${list.length}.</p>
+        <div class="fmt-chips">${Object.keys(FMT_STATUS).filter(count).map(st => `<span class="fmt-chip st-${st}">${esc(FMT_STATUS[st])} · ${count(st)}</span>`).join('')}</div>
+        <div class="fmt-actions">
+          <button type="button" class="btn btn-ghost btn-sm" data-imp="dismiss">Відкинути</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-imp="other">Інший файл</button>
+          <button type="button" class="btn btn-primary btn-sm" data-imp="review">Переглянути й зберегти</button>
+        </div>`;
+      return;
+    }
+    if (job.status === 'error') {
+      body.innerHTML = `${name}<p class="imp-error">${esc(job.error || 'Не вдалося прочитати методичку')}</p>
+        <p class="fmt-note">Прочитано частин: ${job.parts_done} з ${job.parts_total || '?'} — вони збережені, повтор продовжить з наступної.</p>
+        <div class="fmt-actions">
+          <button type="button" class="btn btn-ghost btn-sm" data-imp="other">Інший файл</button>
+          <button type="button" class="btn btn-primary btn-sm" data-imp="retry">Спробувати ще раз</button>
+        </div>`;
+      return;
+    }
+    const total = job.parts_total || 0;
+    const part = Math.min(total, job.parts_done + 1);
+    const resume = /^day:\d+$/.test(job.stage || '')
+      ? new Date(Number(job.stage.slice(4)) * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+    const stage = resume ? `Денний ліміт безкоштовної моделі вичерпано. Продовжимо самі приблизно о ${resume}, прочитане збережено.`
+      : job.stage === 'waiting' ? 'Модель зараз зайнята — чекаємо й продовжимо самі…'
+      : !total ? 'Готуємося читати…'
+      : job.stage === 'checking' ? `Перечитуємо частину ${part} з ${total}, щоб нічого не пропустити…`
+      : `Читаємо частину ${part} з ${total}…`;
+    const pct = total ? Math.round(100 * job.parts_done / total) : 3;
+    body.innerHTML = `${name}
+      <div class="imp-bar"><i style="width:${Math.max(3, pct)}%"></i></div>
+      <p class="imp-stage">${esc(stage)}</p>
+      <p class="fmt-note">Можна закрити це вікно й працювати далі: прочитане зберігається, а результат чекатиме тут.</p>`;
+    timer = setTimeout(async () => {
+      try { job = await req('GET', `/profiles/imports/${job.id}`); } catch { /* try again */ }
+      if (document.body.contains(box)) show();
+    }, 3000);
+  };
+
+  box.addEventListener('click', async e => {
+    if (e.target.closest('[data-close]')) return close();
+    const act = e.target.closest('[data-imp]')?.dataset.imp;
+    if (!act) return;
+    try {
+      if (act === 'review') {
+        const done = job;
+        job = null;
+        close();
+        openFormatEditor({ draft: done.profile, name: (done.title || done.filename || '').slice(0, 200), importId: done.id });
+      } else if (act === 'dismiss') {
+        await req('DELETE', `/profiles/imports/${job.id}`);
+        job = null; pick();
+      } else if (act === 'other') {
+        if (job?.status === 'done' || job?.status === 'error') await req('DELETE', `/profiles/imports/${job.id}`).catch(() => {});
+        job = null; pick();
+      } else if (act === 'retry') {
+        job = await req('POST', `/profiles/imports/${job.id}/retry`); show();
+      }
+    } catch (ex) { toast(ex.message, 'err'); }
+  });
+  show();
+}
+
+// The dialog was closed while the model reads: tell the user when it is done
+function watchImport(job) {
+  clearInterval(importPoll);
+  if (!job || !['queued', 'running'].includes(job.status)) return;
+  importPoll = setInterval(async () => {
+    const now = await req('GET', `/profiles/imports/${job.id}`).catch(() => null);
+    if (!now || ['queued', 'running'].includes(now.status)) return;
+    clearInterval(importPoll);
+    toast(now.status === 'done' ? 'Методичку прочитано — відкрийте «Методичка», щоб переглянути профіль'
+      : (now.error || 'Не вдалося прочитати методичку'), now.status === 'done' ? 'ok' : 'err');
+  }, 10000);
+}
 const FMT_FAMILIES = [['dstu', 'ДСТУ 3008:2015 (Україна)'], ['it', 'Італія (університети)'], ['intl', 'Міжнародне (APA)']];
 
 // The methodology a profile was made from: every instruction and what MLGR does about it.
 // Its text stays as written (translate="no").
-function sourceBlock(source) {
+// skippedUrl: where the sentences that are not instructions are (an uploaded methodology)
+function sourceBlock(source, skippedUrl = '') {
   const list = source?.instructions || [];
   if (!list.length) return '';
   const count = st => list.filter(i => i.status === st).length;
@@ -1332,7 +1468,27 @@ function sourceBlock(source) {
           <li data-status="${i.status}"><span class="fmt-chip st-${i.status}">${esc(FMT_STATUS[i.status])}</span>
             <div><b translate="no">${esc(i.id)}</b> <span translate="no">${esc(i.text)}</span>${i.how ? `<small translate="no">${esc(i.how)}</small>` : ''}</div></li>`).join('')}</ul>`).join('')}
         </div></details>
+      ${source.sentences ? `<p class="fmt-note">Прочитано речень: ${source.sentences}. Не вказівки (заголовки, зміст, приклади): ${source.skipped}.</p>` : ''}
+      ${skippedUrl && source.skipped ? `<details class="fmt-skipped" data-url="${esc(skippedUrl)}"><summary>Показати речення, що не стали вказівками</summary>
+        <div class="fmt-ins"><p class="fmt-note">Завантаження…</p></div></details>` : ''}
     </div>`;
+}
+
+// the sentences of a methodology that were not taken for instructions, loaded when opened
+async function loadSkipped(details) {
+  if (details.dataset.loaded) return;
+  details.dataset.loaded = '1';
+  const box = details.querySelector('.fmt-ins');
+  try {
+    const list = await req('GET', details.dataset.url);
+    box.innerHTML = list.length
+      ? `<p class="fmt-note">Перегляньте, чи немає тут вимоги, яку модель пропустила.</p><ul>${list.map(s => `
+          <li class="skipped${s.heading ? ' heading' : ''}"><b translate="no">${s.n}</b><span translate="no">${esc(s.text)}</span></li>`).join('')}</ul>`
+      : '<p class="fmt-note">Таких речень немає.</p>';
+  } catch (err) {
+    delete details.dataset.loaded;
+    box.innerHTML = `<p class="fmt-note">${esc(err.message || 'Не вдалося завантажити')}</p>`;
+  }
 }
 
 const pathGet = (obj, path) => path.split('.').reduce((o, k) => o?.[k], obj);
@@ -1344,12 +1500,14 @@ function pathSet(obj, path, value) {
 
 // The profile form: what the report is laid out by now, changed field by field; the live
 // preview follows the draft. Saved as a profile of the user's own (new or the one in use).
-async function openFormatEditor() {
+// opts (an uploaded methodology read by the model): { draft, name, importId } — a new profile
+// to check before it is saved
+async function openFormatEditor(opts = {}) {
   await loadTemplates().catch(() => {});
   const presets = DOC_TPL?.locales?.presets || {};
-  const editing = ownProfiles.find(p => p.id === reportProfileId) || null;
+  const editing = opts.draft ? null : ownProfiles.find(p => p.id === reportProfileId) || null;
   // the profile itself (with its methodology's instructions), not the report's copy of its rules
-  const base = editing?.data || reportFormat || presets[reportStandard];
+  const base = opts.draft || editing?.data || reportFormat || presets[reportStandard];
   if (!base) { toast('Не вдалося завантажити шаблони титулок', 'err'); return; }
   const draft = JSON.parse(JSON.stringify(base));
   const before = { id: reportProfileId, format: reportFormat, standard: reportStandard };
@@ -1387,14 +1545,16 @@ async function openFormatEditor() {
       <div class="panel-head"><h2 class="panel-title">Оформлення</h2>
         <button type="button" class="pv-icon-btn" data-close title="Закрити">${ICONS.x}</button></div>
       <div class="panel-body">
-        <p class="fmt-note">Налаштуйте оформлення під свою методичку. Документ праворуч змінюється одразу; збережений профіль можна обирати для інших робіт.</p>
+        ${opts.draft
+          ? '<p class="fmt-notice">Модель прочитала методичку й склала профіль. Перевірте налаштування і список вказівок: документ праворуч уже оформлений за ними. Модель могла помилитися — виправте, що потрібно, і збережіть.</p>'
+          : '<p class="fmt-note">Налаштуйте оформлення під свою методичку. Документ праворуч змінюється одразу; збережений профіль можна обирати для інших робіт.</p>'}
         <div class="fmt-grid">
           <div class="form-group"><label for="fmt-name">Назва профілю</label>
-            <input id="fmt-name" maxlength="200" value="${esc(editing?.name || '')}" placeholder="Напр.: ХНУРЕ, економіка, 2022"></div>
+            <input id="fmt-name" maxlength="200" value="${esc(editing?.name || opts.name || '')}" placeholder="Напр.: ХНУРЕ, економіка, 2022"></div>
           <div class="form-group"><label for="fmt-family">Основа: титулка і структура</label>
             <select id="fmt-family">${FMT_FAMILIES.map(([v, t]) => `<option value="${v}" ${v === draft.family ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
         </div>
-        ${sourceBlock(draft.source)}
+        ${sourceBlock(draft.source, opts.importId ? `/profiles/imports/${opts.importId}/skipped` : editing ? `/profiles/${editing.id}/skipped` : '')}
         ${fields(FMT_FIELDS)}
         <p class="fmt-group">Правила для типу роботи</p>
         <div class="seg" id="fmt-kind">${Object.keys(KIND_TEXT).map(k => `<button type="button" data-k="${k}" class="${k === kind ? 'on' : ''}">${esc(KIND_TEXT[k].heading)}</button>`).join('')}</div>
@@ -1437,6 +1597,9 @@ async function openFormatEditor() {
   box.addEventListener('wheel', e => {
     if (e.target === box) document.getElementById('live-pages')?.parentElement?.scrollBy(0, e.deltaY);
   }, { passive: true });
+  box.addEventListener('toggle', e => {   // 'toggle' does not bubble: caught on the way down
+    if (e.target.matches?.('.fmt-skipped') && e.target.open) loadSkipped(e.target);
+  }, true);
   box.addEventListener('click', async e => {
     if (e.target.closest('[data-close]')) return close();
     const k = e.target.closest('#fmt-kind [data-k]')?.dataset.k;
@@ -1449,11 +1612,11 @@ async function openFormatEditor() {
     const st = e.target.closest('[data-st]')?.dataset.st;
     if (st !== undefined) {
       form.querySelectorAll('[data-st]').forEach(b => b.classList.toggle('on', b.dataset.st === st));
-      form.querySelectorAll('.fmt-ins li').forEach(li => { li.hidden = !!st && li.dataset.status !== st; });
+      form.querySelectorAll('.fmt-ins li[data-status]').forEach(li => { li.hidden = !!st && li.dataset.status !== st; });
       form.querySelectorAll('.fmt-ins .fmt-sec').forEach(h => {
         h.hidden = ![...h.nextElementSibling.children].some(li => !li.hidden);
       });
-      const list = form.querySelector('.fmt-source details');
+      const list = form.querySelector('.fmt-source details:not(.fmt-skipped)');
       if (list) list.open = true;
       return;
     }
@@ -1478,7 +1641,7 @@ async function openFormatEditor() {
     if (!name) { form.querySelector('#fmt-name').focus(); toast('Вкажіть назву профілю', 'err'); return; }
     try {
       const saved = asNew
-        ? await req('POST', '/profiles', { name, data: draft })
+        ? await req('POST', '/profiles', { name, data: draft, ...(opts.importId ? { import_id: opts.importId } : {}) })
         : await req('PUT', `/profiles/${editing.id}`, { name, data: draft });
       await loadOwnProfiles();
       reportProfileId = saved.id;
@@ -1918,7 +2081,7 @@ function blockCardHtml(path, k, b, total, no) {
   if (b.type === 'text') {
     body = `
       <textarea rows="3" data-f="text" placeholder="Текст. Формула всередині рядка — у доларах: $E = mc^2$">${esc(b.text)}</textarea>
-      <div class="inline-preview ${hasInlineMath(b.text) ? '' : 'hidden'}">${(b.text || '').split('\n').filter(l => l.trim()).map(inlineHtml).join('<br>')}</div>`;
+      <div translate="no" class="inline-preview ${hasInlineMath(b.text) ? '' : 'hidden'}">${(b.text || '').split('\n').filter(l => l.trim()).map(inlineHtml).join('<br>')}</div>`;
   } else if (b.type === 'code') {
     body = `
       <div class="code-wrap">
@@ -2175,7 +2338,7 @@ function renderOutline() {
     <div class="ol-item">
       <a href="#sec-${i}" class="ol-link" data-target="sec-${i}" data-sec="${i}">
         <span class="ol-num">${labels[i]}</span>
-        <span class="ol-title ${s.title.trim() ? '' : 'untitled'}">${esc(s.title.trim() || 'Без назви')}</span>
+        <span class="ol-title ${s.title.trim() ? '' : 'untitled'}" ${s.title.trim() ? 'translate="no"' : ''}>${esc(s.title.trim() || 'Без назви')}</span>
       </a>
       ${latex ? '' : `<span class="ol-actions">
         <button class="pv-icon-btn" title="Вище" ${first ? 'disabled' : ''} data-move="${i}" data-dir="-1">${ICONS.up}</button>
@@ -2186,7 +2349,7 @@ function renderOutline() {
     ${(s.subsections || []).map((sub, j) => `
     <a href="#sec-${i}-${j}" class="ol-link ol-sub" data-target="sec-${i}-${j}" data-sec="${i}" data-sub="${j}">
       <span class="ol-num">${labels[i]}.${j + 1}</span>
-      <span class="ol-title ${sub.title.trim() ? '' : 'untitled'}">${esc(sub.title.trim() || 'Без назви')}</span>
+      <span class="ol-title ${sub.title.trim() ? '' : 'untitled'}" ${sub.title.trim() ? 'translate="no"' : ''}>${esc(sub.title.trim() || 'Без назви')}</span>
     </a>`).join('')}`;
   };
   const main = sections.map((s, i) => s.appendix ? '' : row(s, i)).join('');
