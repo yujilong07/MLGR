@@ -40,6 +40,7 @@ class ReportCreate(BaseModel):
     language: Language = "uk"
     # None: the standard that goes with the language (uk -> dstu, it -> it, en -> intl)
     standard: Optional[Standard] = None
+    profile_id: Optional[int] = None       # the user's own format profile, instead of a standard
     title: Short
     discipline: Short
     teacher: Lines
@@ -69,6 +70,7 @@ class ReportUpdate(BaseModel):
     level: Optional[Level] = None
     language: Optional[Language] = None
     standard: Optional[Standard] = None
+    profile_id: Optional[int] = None       # set: lay out by this profile; null: by the standard
     title: Optional[Short] = None
     discipline: Optional[Short] = None
     teacher: Optional[Lines] = None
@@ -99,6 +101,8 @@ class ReportResponse(BaseModel):
     level: str
     language: str = "uk"
     standard: str = "dstu"
+    profile_id: Optional[int] = None
+    format_profile: Optional[dict] = None
     title: str
     discipline: str
     teacher: str

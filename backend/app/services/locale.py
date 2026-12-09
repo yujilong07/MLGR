@@ -13,11 +13,19 @@ English but formats by ДСТУ); a new report takes the standard that goes with
     intl  International, APA-like: Times New Roman 12, double spacing, 1 inch margins,
           «Figure 1. Title», left-aligned text.
 
+The layout numbers live in format profiles (services/profiles.py): these three standards are
+the built-in profiles, and a report may carry a profile of its own (report.format_profile, a
+copy of the user's profile) — then its layout and structure rules come from there.
+
 The builders read the current locale with current(); build_scope() sets it for one build
 (builds run in parallel threads, hence a context variable rather than a global)."""
 import contextvars
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import cached_property
+from typing import Optional
+
+from app.services import profiles as format_profiles
 
 LANGUAGES = ("uk", "en", "it")
 STANDARDS = ("dstu", "it", "intl")
@@ -78,6 +86,9 @@ class Layout:
     table_pt: int
     hint_pt: int                 # hints under title page fields
     reference_format: str        # how a reference list entry is numbered
+    toc_upper: bool = True       # ЗМІСТ repeats the capitals of section headings
+    formula_where_indent: bool = True   # «де …» under a formula at the paragraph indent
+    hyphenation: bool = True     # LaTeX may hyphenate words
 
     @property
     def text_width_mm(self) -> float:
@@ -93,28 +104,43 @@ class Layout:
         return self.font_pt * 1.15 * self.line_spacing
 
 
-LAYOUTS = {
-    "dstu": Layout(14, 1.5, (20, 20, 20, 30), 1.25, True, True, "center", True, False, " – ", "left",
-                   "top-right", 12, 12, 10, "{n}. {text}"),
-    "it": Layout(12, 1.5, (25, 25, 25, 25), 0.5, True, False, "left", False, False, ": ", "center",
-                 "bottom-center", 10, 11, 9, "[{n}] {text}"),
-    "intl": Layout(12, 2.0, (25.4, 25.4, 25.4, 25.4), 1.27, False, False, "center", False, True, ". ", "left",
-                   "top-right", 10, 11, 9, "[{n}] {text}"),
-}
+def _mm(value):
+    """20.0 -> 20, so that 20 mm stays "20mm" in the PDF and LaTeX output."""
+    return int(value) if float(value).is_integer() else value
+
+
+def layout_of(profile: "format_profiles.ProfileData") -> Layout:
+    spec = profile.layout
+    return Layout(spec.font_pt, spec.line_spacing, tuple(_mm(m) for m in spec.margins_mm), spec.indent_cm,
+                  spec.justify, spec.h1_upper, spec.h1_align, spec.sub_indent, spec.h3_italic, spec.caption_sep,
+                  spec.table_caption_align, spec.page_number, spec.code_pt, spec.table_pt, spec.hint_pt,
+                  spec.reference_format, spec.toc_upper, spec.formula_where_indent, spec.hyphenation)
+
+
+LAYOUTS = {name: layout_of(profile) for name, profile in format_profiles.PRESETS.items()}
 
 
 @dataclass(frozen=True)
 class DocLocale:
     language: str
-    standard: str
+    standard: str                  # the profile's family when the report has a profile of its own
+    custom: Optional["format_profiles.ProfileData"] = field(default=None, compare=False, hash=False)
 
     @property
     def text(self) -> dict:
         return TEXT[self.language]
 
     @property
+    def profile(self) -> "format_profiles.ProfileData":
+        return self.custom or format_profiles.PRESETS[self.standard]
+
+    @cached_property
     def layout(self) -> Layout:
-        return LAYOUTS[self.standard]
+        return layout_of(self.custom) if self.custom else LAYOUTS[self.standard]
+
+    def kind_rules(self, kind: str) -> "format_profiles.KindRules":
+        kinds = self.profile.kinds
+        return kinds.get(kind) or kinds["lab"]
 
     def caption(self, kind: str, number, title: str = "") -> str:
         """«Рисунок 1.2 – Назва», «Figura 1.2: Titolo», «Table 3. Results»."""
@@ -137,7 +163,9 @@ def normalize(language, standard=None) -> DocLocale:
 
 
 def of_report(report) -> DocLocale:
-    return normalize(getattr(report, "language", None), getattr(report, "standard", None))
+    loc = normalize(getattr(report, "language", None), getattr(report, "standard", None))
+    custom = format_profiles.parse(getattr(report, "format_profile", None))
+    return DocLocale(loc.language, custom.family, custom) if custom else loc
 
 
 _current: contextvars.ContextVar = contextvars.ContextVar("doc_locale", default=DocLocale("uk", "dstu"))
@@ -171,4 +199,6 @@ def public_locales() -> dict:
             "table_caption_align": l.table_caption_align, "page_number": l.page_number,
             "code_pt": l.code_pt, "table_pt": l.table_pt, "reference_format": l.reference_format,
         } for name, l in LAYOUTS.items()},
+        # the built-in profiles, whole (layout + the rules of each kind of work)
+        "presets": format_profiles.public_presets(),
     }

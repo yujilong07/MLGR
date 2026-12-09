@@ -19,7 +19,8 @@ from app.services.content import (
     children, item_blocks, main_and_appendices, split_inline, table_header_rows, table_rows,
 )
 from app.services import locale as doc_locale
-from app.services.report_outline import doc_style, is_essay
+from app.services.report_outline import doc_style, is_essay, is_where_line
+from app.services.course_pages import wants_toc
 from app.services.templates import resolve_title_page
 
 # ── text escaping ────────────────────────────────────────────────────────────
@@ -51,12 +52,17 @@ def _image_name(img) -> str:
 
 # ── structure -> LaTeX ───────────────────────────────────────────────────────
 
-def _blocks_to_latex(item, figures) -> list[str]:
+def _blocks_to_latex(item, figures, where_flush=False) -> list[str]:
     out = []
+    previous = None
     for block in item_blocks(item):
         kind = block["type"]
         if kind == "text":
-            out += [inline_to_latex(line.strip()) for line in (block.get("text") or "").split("\n") if line.strip()]
+            lines = [inline_to_latex(line.strip()) for line in (block.get("text") or "").split("\n") if line.strip()]
+            # «де …» under a formula without the paragraph indent
+            if where_flush and previous == "formula" and lines and is_where_line(lines[0]):
+                lines[0] = "\\noindent " + lines[0]
+            out += lines
         elif kind == "code" and (block.get("code") or "").strip():
             lang = _LST_LANG.get(block.get("language") or "python", "Python")
             code = block["code"].replace("\r\n", "\n").rstrip("\n")
@@ -65,6 +71,7 @@ def _blocks_to_latex(item, figures) -> list[str]:
             out.append(f"\\begin{{equation}}\n  {block['latex'].strip()}\n\\end{{equation}}")
         elif kind == "table":
             out.append(_table_to_latex(block))
+        previous = kind
     for img in figures:
         out.append(
             "\\begin{figure}[h]\n  \\centering\n"
@@ -90,13 +97,13 @@ def _table_to_latex(block) -> str:
             + "\n".join(lines) + "\n  \\end{tabular}\n\\end{table}")
 
 
-def _item_to_latex(item, path, depth, by_path) -> list[str]:
+def _item_to_latex(item, path, depth, by_path, where_flush=False) -> list[str]:
     cmd = {1: "section", 2: "subsection", 3: "subsubsection"}[depth]
     out = [f"\\{cmd}{{{inline_to_latex((item.get('title') or '').strip())}}}"]
-    out += _blocks_to_latex(item, by_path.get(path, []))
+    out += _blocks_to_latex(item, by_path.get(path, []), where_flush)
     if depth < 3:
         for k, sub in enumerate(children(item)):
-            out += _item_to_latex(sub, f"{path}.{k}", depth + 1, by_path)
+            out += _item_to_latex(sub, f"{path}.{k}", depth + 1, by_path, where_flush)
     return out
 
 
@@ -110,7 +117,9 @@ def to_latex_body(report, images=None) -> str:
         by_path.setdefault(img.section_path, []).append(img)
 
     parts = []
-    words = doc_locale.of_report(report).text
+    loc = doc_locale.of_report(report)
+    words = loc.text
+    where_flush = not loc.layout.formula_where_indent
     meta = getattr(report, "meta", None) or {}
     abbreviations = (meta.get("abbreviations") or "").strip() if isinstance(meta, dict) else ""
     if abbreviations and is_essay(report):
@@ -122,7 +131,7 @@ def to_latex_body(report, images=None) -> str:
 
     main, appendices = main_and_appendices(report.sections)
     for idx, section in main:
-        parts += _item_to_latex(section, str(idx), 1, by_path)
+        parts += _item_to_latex(section, str(idx), 1, by_path, where_flush)
 
     parts += [f"\\section*{{{words['conclusions']}}}", *_paragraphs(report.conclusion)]
 
@@ -559,7 +568,7 @@ _PREAMBLE = r"""% Згенеровано MLGR. Компілювати XeLaTeX а
 \usepackage{setspace}
 @@spacing@@
 \usepackage{indentfirst}
-\setlength{\parindent}{@@indent@@cm}@@ragged@@
+\setlength{\parindent}{@@indent@@cm}@@ragged@@@@hyphenation@@
 \setlength{\parskip}{0pt}
 \usepackage{amsmath,amssymb}
 \usepackage{graphicx}
@@ -582,7 +591,7 @@ _PREAMBLE = r"""% Згенеровано MLGR. Компілювати XeLaTeX а
 \titlespacing*{\subsection}{0pt}{0pt}{@@heading_after@@}
 \titleformat{\subsubsection}{\normalfont\bfseries@@h3shape@@}{@@subindent@@\thesubsubsection}{0.5em}{}
 \titlespacing*{\subsubsection}{0pt}{0pt}{0pt}
-\captionsetup[table]{name=@@table@@, justification=@@tablejust@@, singlelinecheck=false, position=top}
+\captionsetup[table]{name=@@table@@, justification=@@tablejust@@, singlelinecheck=false, position=top@@tableindent@@}
 % Appendices: "ДОДАТОК А" with the name on the next line, always from a new page
 % (letters of ДСТУ 3008:2015: no Ґ, Є, З, І, Ї, Й, О, Ч, Ь)
 \newcommand{\ukrappendix}[1]{@@letters@@}
@@ -612,7 +621,7 @@ _PREAMBLE = r"""% Згенеровано MLGR. Компілювати XeLaTeX а
 \makeatletter
 \let\mlgr@section\section
 \renewcommand{\section}{\@ifstar{\mlgr@starsection}{\mlgr@section}}
-\newcommand{\mlgr@starsection}[1]{\mlgr@section*{@@upper@@{#1}}\addcontentsline{toc}{section}{@@upper@@{#1}}}
+\newcommand{\mlgr@starsection}[1]{\mlgr@section*{@@upper@@{#1}}\addcontentsline{toc}{section}{@@tocupper@@{#1}}}
 \renewenvironment{thebibliography}[1]{\section*{@@references@@}\begin{enumerate}\setlength{\itemsep}{0pt}}{\end{enumerate}}
 \renewcommand{\bibitem}[1]{\item}
 \makeatother
@@ -678,6 +687,10 @@ def _locale_values(report) -> dict:
         "listing": words["listing"], "figure": words["figure"], "table": words["table"],
         "labelsep": _LABELSEP.get(layout.caption_sep, "endash"),
         "tablejust": "centering" if layout.table_caption_align == "center" else "raggedright",
+        "tableindent": f", margin={{{layout.indent_cm}cm,0pt}}" if layout.table_caption_align == "indent" else "",
+        # no word is hyphenated: the line is stretched instead
+        "hyphenation": "" if layout.hyphenation else "\n\\hyphenpenalty=10000\n\\exhyphenpenalty=10000\n\\emergencystretch=3em",
+        "tocupper": upper if layout.toc_upper else "",
         "h1align": "\\filcenter" if layout.h1_align == "center" else "",
         "upper": upper,
         "subindent": "\\hspace{%scm}" % layout.indent_cm if layout.sub_indent else "",
@@ -692,24 +705,27 @@ def _locale_values(report) -> dict:
 
 
 def build_tex_document(report, body: str) -> str:
-    essay = is_essay(report)
+    style = doc_style(report)          # the kind's rules from the report's format profile
+    after = style.h1_space_after
     preamble = _PREAMBLE
     for key, value in _locale_values(report).items():
         preamble = preamble.replace(f"@@{key}@@", value)
     for key, value in {
-        "heading_after": "\\baselineskip" if essay else "0pt",
+        "heading_after": ("0pt" if not after else "\\baselineskip" if after == 1 else f"{after}\\baselineskip"),
         # \sectionbreak is already \providecommand-ed for appendices above
-        "section_break": "\\renewcommand{\\sectionbreak}{\\clearpage}" if essay else "",
+        "section_break": "\\renewcommand{\\sectionbreak}{\\clearpage}" if style.new_page_sections else "",
         "numbering": ("\\counterwithin{figure}{section}\n\\counterwithin{table}{section}\n"
-                                  # the lstlisting counter only exists from \begin{document}
-                                  "\\AtBeginDocument{\\counterwithin{lstlisting}{section}}\n" if essay else "")
+                      # the lstlisting counter only exists from \begin{document}
+                      "\\AtBeginDocument{\\counterwithin{lstlisting}{section}}\n" if style.local_numbering else "")
                      + "\\numberwithin{equation}{section}",
     }.items():
         preamble = preamble.replace(f"@@{key}@@", value)
     title = _title_page_tex(report)
     return (
         preamble + "\n\\begin{document}\n" + title
-        + "\\setcounter{page}{2}\n\\thispagestyle{empty}\n\\tableofcontents\n\\clearpage\n\n"
+        # the title page counts as page 1 (titlepage resets the counter)
+        + "\\setcounter{page}{2}\n"
+        + ("\\thispagestyle{empty}\n\\tableofcontents\n\\clearpage\n\n" if wants_toc(report) else "\n")
         + body + "\n\\end{document}\n"
     )
 

@@ -2,14 +2,14 @@
 <html lang="uk">
 <head>
   <meta charset="UTF-8">
-  <script src="i18n-dict.js?v=1"></script>
-  <script src="i18n.js?v=1"></script>
+  <script src="i18n-dict.js?v=5"></script>
+  <script src="i18n.js?v=2"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0b0b0c" media="(prefers-color-scheme: dark)">
   <title>Редактор — MLGR</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=13">
+  <link rel="stylesheet" href="style.css?v=17">
 </head>
 <body>
 <div class="app-layout">
@@ -112,13 +112,28 @@
               </div>
               <div class="form-group">
                 <label for="f-standard">Оформлення</label>
-                <select id="f-standard">
-                  <option value="dstu">ДСТУ 3008:2015 (Україна)</option>
-                  <option value="it">Італія (університети)</option>
-                  <option value="intl">Міжнародне (APA)</option>
-                </select>
+                <div class="fmt-row">
+                  <select id="f-standard">
+                    <option value="dstu">ДСТУ 3008:2015 (Україна)</option>
+                    <option value="it">Італія (університети)</option>
+                    <option value="intl">Міжнародне (APA)</option>
+                    <optgroup label="Методички" id="lib-profiles"></optgroup>
+                    <optgroup label="Мої профілі" id="own-profiles"></optgroup>
+                    <option value="copy" hidden>Профіль цього звіту</option>
+                  </select>
+                  <button type="button" id="btn-fmt" class="btn btn-ghost btn-sm" title="Налаштувати оформлення під свою методичку">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+                    Налаштувати
+                  </button>
+                  <button type="button" id="btn-import" class="btn btn-ghost btn-sm" title="Завантажити методичку (PDF або DOCX): MLGR прочитає її й налаштує оформлення">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M12 18v-6M9 15l3-3 3 3"/></svg>
+                    Методичка
+                  </button>
+                </div>
               </div>
             </div>
+            <label class="check toc-check" title="Зніміть, якщо зміст не потрібен — наприклад, у лабораторній">
+              <input type="checkbox" id="f-toc" checked> Зміст у документі</label>
             <div class="form-group">
               <label>Навчальний заклад</label>
               <div class="seg seg-lg" role="radiogroup" aria-label="Тип закладу" id="level-seg">
@@ -147,9 +162,9 @@
               <input id="f-title" type="text" placeholder="Лабораторна робота №1. Дослідження алгоритмів сортування">
             </div>
             <div class="form-row uni-only">
-              <div class="form-group essay-only">
+              <div class="form-group">
                 <label for="f-faculty">Факультет</label>
-                <input id="f-faculty" type="text" placeholder="Комп’ютерних наук">
+                <input id="f-faculty" type="text" placeholder="комп’ютерних наук">
               </div>
               <div class="form-group">
                 <label for="f-department">Кафедра <span class="text-muted">— на титулці</span></label>
@@ -393,6 +408,6 @@
   </main>
 </div>
 
-<script src="app.js?v=13"></script>
+<script src="app.js?v=17"></script>
 </body>
 </html>

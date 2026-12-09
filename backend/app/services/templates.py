@@ -54,6 +54,7 @@ TEMPLATES = {
             {"t": "line", "text": "{ministry}", "optional": True},
             {"t": "line", "text": "{institution}"},
             {"t": "blank", "n": 1},
+            {"t": "line", "text": "Факультет {faculty}", "optional": True},
             {"t": "line", "text": "Кафедра {department}", "optional": True},
             {"t": "blank", "n": 4},
             {"t": "line", "text": "Дисципліна «{discipline}»"},
@@ -203,6 +204,7 @@ def _dstu_en():
                 {"t": "line", "text": "{ministry}", "optional": True},
                 {"t": "line", "text": "{institution}"},
                 {"t": "blank", "n": 1},
+                {"t": "line", "text": "{faculty_of}", "optional": True},
                 {"t": "line", "text": "{department_of}", "optional": True},
                 {"t": "blank", "n": 4},
                 {"t": "line", "text": "Discipline “{discipline}”"},
@@ -496,6 +498,13 @@ def _year(report) -> str:
     return digits if digits.isdigit() else str(datetime.now().year)
 
 
+def faculty_of(faculty: str) -> str:
+    faculty = (faculty or "").strip()
+    if not faculty or faculty.lower().startswith("faculty"):
+        return faculty
+    return f"Faculty of {faculty}"
+
+
 def department_of(department: str) -> str:
     department = (department or "").strip()
     if not department or department.lower().startswith(("department", "dept")):
@@ -533,6 +542,7 @@ def _variables(report, template) -> dict:
         date_line=values["work_date"] or year,
         # "Department of Software Engineering", or the field as typed if it already says so
         department_of=department_of(values["department"]),
+        faculty_of=faculty_of(values["faculty"]),
         course_title=words["title"],
         course_label=words["title"].capitalize(),      # APA: "Course project", not capitals
         topic_hint=words["topic_hint"],

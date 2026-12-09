@@ -17,10 +17,11 @@ from app.services.content import split_inline
 from app.services.math_render import FormulaError, latex_to_svg
 from app.services.course_pages import (
     calendar_rows, course_words, report_meta_value, supervisors, task_fields, task_heading_lines, wants_task_sheet,
+    wants_toc,
 )
 from app.services.report_outline import (
     Figure, Formula, Heading, Listing, References, Table, Text,
-    doc_style, iter_report_blocks, text_lines,
+    doc_style, is_where_line, iter_report_blocks, text_lines,
 )
 from app.services.templates import resolve_title_page
 
@@ -90,7 +91,8 @@ h1.new-page { break-before: page; }
 .latex-src { font-family: "Cambria Math", "Liberation Serif", serif; font-style: italic; }
 .refs p { text-indent: @@indent@@cm; }
 
-.table-caption { text-indent: 0; text-align: @@tablecap@@; break-after: avoid; }
+.table-caption { text-indent: @@tablecapindent@@cm; text-align: @@tablecap@@; break-after: avoid; }
+p.where { text-indent: 0; }
 .spaced .table-caption { margin-top: @@line@@pt; }
 table.grid { width: 100%; border-collapse: collapse; font-size: @@tablept@@pt; line-height: 1.2; }
 .spaced table.grid { margin-bottom: @@line@@pt; }
@@ -254,7 +256,8 @@ def _css(style):
         "h1align": layout.h1_align, "subindent": layout.indent_cm if layout.sub_indent else 0,
         "h3style": "italic" if layout.h3_italic else "normal",
         "codept": layout.code_pt, "codeline": f"{layout.code_pt * 1.13:.2f}",
-        "tablept": layout.table_pt, "tablecap": layout.table_caption_align,
+        "tablept": layout.table_pt, "tablecap": "center" if layout.table_caption_align == "center" else "left",
+        "tablecapindent": layout.indent_cm if layout.table_caption_align == "indent" else 0,
         # the title page fills the page exactly, so "push" puts the last line at the bottom
         "titleh": f"{layout.text_height_mm - 0.5:.1f}",
     }
@@ -285,7 +288,11 @@ def _build_html(report, images):
                 text += f'<br>{escape(block.subtitle)}'
             body.append(f'<{tag}{cls_attr} style="{spacing}" id="{block.bookmark}">{text}</{tag}>')
         elif isinstance(block, Text):
-            body.append(_paragraphs(block.text))
+            lines = text_lines(block.text)
+            if block.after_formula and not loc.layout.formula_where_indent and lines and is_where_line(lines[0]):
+                body.append(f'<p class="where">{_inline_html(lines[0])}</p>' + _paragraphs("\n".join(lines[1:])))
+            else:
+                body.append(_paragraphs(block.text))
         elif isinstance(block, Listing):
             body.append(
                 f'<p class="listing-caption">{escape(loc.caption("listing", block.number, block.title))}</p>'
@@ -313,8 +320,8 @@ def _build_html(report, images):
         f'<body class="{classes}">'
         + _title_page(report)
         + (_task_pages(report) if wants_task_sheet(report) else '')
-        + f'<section class="toc"><p class="toc-title">{escape(contents.upper() if loc.layout.h1_upper else contents)}</p>'
-        + ''.join(toc) + '</section>'
+        + (f'<section class="toc"><p class="toc-title">{escape(contents.upper() if loc.layout.h1_upper else contents)}</p>'
+           + ''.join(toc) + '</section>' if wants_toc(report) else '')
         + ''.join(body)
         + '</body></html>'
     )

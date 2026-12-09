@@ -37,31 +37,29 @@ class DocStyle:
     references_title: str
     always_references: bool
     locale: doc_locale.DocLocale = doc_locale.DocLocale("uk", "dstu")
+    sub_space_after: int = 0         # blank lines after a subsection heading
+    tight_headings: bool = False     # no blank lines between two headings that follow each other
 
 
-# How each kind of work is built: (front section, local numbering, sections from a new page,
-# blank lines after a section heading, before a subsection, blank lines around blocks,
-# numbers from the body, reference list title, reference list always present)
-_KINDS = {
-    "lab":    ("goal", False, False, 0, 0, False, False, "references", False),
-    "essay":  ("introduction", True, True, 1, 0, True, True, "references", True),
-    "course": ("introduction", True, True, 2, 1, True, True, "references_course", True),
-}
+# Words of each kind of work: the front section and the reference list title
+_KIND_WORDS = {"lab": ("goal", "references"), "essay": ("introduction", "references"),
+               "course": ("introduction", "references_course")}
 
 
 def doc_style(report) -> DocStyle:
+    """The rules of the report's kind of work, from its format profile (services/profiles.py)."""
     kind = getattr(report, "kind", "lab") or "lab"
-    kind = kind if kind in _KINDS else "lab"
+    kind = kind if kind in _KIND_WORDS else "lab"
     loc = doc_locale.of_report(report)
-    front, local, new_page, h1_after, sub_before, spaced, from_body, refs, always = _KINDS[kind]
-    right, page_pt = loc.layout.margins_mm[1], loc.layout.font_pt
-    if kind == "course":
-        if loc.standard == "dstu":
-            right, page_pt = 15, 12          # the course-project методичка
-        else:
-            h1_after, sub_before = 1, 0      # laid out like an essay
-    return DocStyle(kind, loc.text[front], local, new_page, h1_after, sub_before, spaced, right, page_pt,
-                    from_body, loc.text[refs], always, loc)
+    rules = loc.kind_rules(kind)
+    front, refs = _KIND_WORDS[kind]
+    refs = rules.references_title or refs
+    right = rules.right_margin_mm if rules.right_margin_mm is not None else loc.layout.margins_mm[1]
+    page_pt = rules.page_number_pt or loc.layout.font_pt
+    return DocStyle(kind, loc.text[front], rules.local_numbering, rules.new_page_sections, rules.h1_space_after,
+                    rules.sub_space_before, rules.spaced_blocks, doc_locale._mm(right), page_pt,
+                    rules.numbers_from_body, loc.text[refs], rules.always_references, loc, rules.sub_space_after,
+                    rules.tight_headings)
 
 
 def is_essay(report) -> bool:
@@ -84,6 +82,7 @@ class Heading:
     space_before: int = 0
     subtitle: str = ""           # appendix name, on its own line under "ДОДАТОК А"
     upper: bool = True           # level-1 headings in capitals (ДСТУ)
+    toc_upper: bool = True       # and in ЗМІСТ too
 
     @property
     def display_text(self):
@@ -91,13 +90,23 @@ class Heading:
 
     @property
     def toc_text(self):
-        text = self.display_text
+        text = self.display_text if self.toc_upper else self.text
         return f"{text} {self.subtitle}" if self.subtitle else text
 
 
 @dataclass
 class Text:
     text: str  # one paragraph per line; inline formulas as $...$
+    after_formula: bool = False   # right under a formula: a «де …» line there is the formula's legend
+
+
+WHERE_WORDS = ("де", "where", "dove")
+
+
+def is_where_line(line: str) -> bool:
+    """«де П – питома вага…»: the legend of the formula above."""
+    head = line.strip().split(maxsplit=1)
+    return bool(head) and head[0].lower().rstrip(":") in WHERE_WORDS
 
 
 @dataclass
@@ -139,6 +148,25 @@ def text_lines(text):
 
 
 def iter_report_blocks(report, images=None):
+    blocks = _iter_blocks(report, images)
+    if not doc_style(report).tight_headings:
+        yield from blocks
+        return
+    # "the distance between two headings is that of the text": a heading followed by another
+    # one keeps no blank lines after it
+    previous = None
+    for block in blocks:
+        if previous is not None:
+            if isinstance(previous, Heading) and isinstance(block, Heading) and not block.new_page:
+                previous.space_after = 0
+                block.space_before = 0
+            yield previous
+        previous = block
+    if previous is not None:
+        yield previous
+
+
+def _iter_blocks(report, images=None):
     style = doc_style(report)
     words = style.locale.text
     letters = words["appendix_letters"]
@@ -155,15 +183,20 @@ def iter_report_blocks(report, images=None):
         nonlocal headings, last_was_heading
         headings += 1
         before = style.sub_space_before if level > 1 and not last_was_heading else 0
-        after = style.h1_space_after if level == 1 else (1 if style.kind == "essay" else 0)
+        after = style.h1_space_after if level == 1 else style.sub_space_after
         last_was_heading = True
         return Heading(text, level, f'_Toc{headings:08d}', new_page=new_page and style.new_page_sections,
                        space_after=after, space_before=before, subtitle=subtitle,
-                       upper=style.locale.layout.h1_upper)
+                       upper=style.locale.layout.h1_upper, toc_upper=style.locale.layout.toc_upper)
+
+    last_was_formula = False
 
     def body(block):
-        nonlocal last_was_heading
+        nonlocal last_was_heading, last_was_formula
         last_was_heading = False
+        if isinstance(block, Text):
+            block.after_formula = last_was_formula
+        last_was_formula = isinstance(block, Formula)
         return block
 
     def number(kind, section_label, local):

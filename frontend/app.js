@@ -186,17 +186,39 @@ const DSTU_LAYOUT = { font_pt: 14, caption_sep: ' – ', h1_upper: true, referen
 const DEFAULT_STANDARD = { uk: 'dstu', en: 'intl', it: 'it' };
 const DATE_LOCALE = { uk: 'uk-UA', en: 'en-GB', it: 'it-IT' };
 
+// The report's format profile (services/profiles.py): its own copy, or the built-in one of its
+// standard. Until GET /templates has answered there are no presets: the ДСТУ defaults of the CSS.
 function docLocale(doc = {}) {
   const L = DOC_TPL?.locales;
   const lang = DEFAULT_STANDARD[doc.language] ? doc.language : 'uk';
-  const std = ['dstu', 'it', 'intl'].includes(doc.standard) ? doc.standard : DEFAULT_STANDARD[lang];
+  const own = doc.format_profile?.layout ? doc.format_profile : null;
+  const std = own?.family || (['dstu', 'it', 'intl'].includes(doc.standard) ? doc.standard : DEFAULT_STANDARD[lang]);
+  const P = own || L?.presets?.[std] || null;
   const T = L?.text?.[lang] || DOC_UK;
-  const Y = L?.layouts?.[std] || DSTU_LAYOUT;
+  const Y = P?.layout || L?.layouts?.[std] || DSTU_LAYOUT;
+  const rules = kind => P?.kinds?.[kind] || P?.kinds?.lab || {};
   return {
-    lang, std, T, Y, ua: lang === 'uk' && std === 'dstu',
+    lang, std, T, Y, rules, ua: lang === 'uk' && std === 'dstu',
     up: text => (Y.h1_upper ? String(text).toUpperCase() : String(text)),
     cap: (kind, n, title) => `${T[kind]} ${n}${title ? Y.caption_sep + title : ''}`,
     ref: (n, text) => Y.reference_format.replace('{n}', n).replace('{text}', text),
+    // attributes of an A4 sheet: the profile's numbers as CSS variables, its switches as classes
+    sheet(kind) {
+      if (!P) return { style: '', cls: '' };
+      const r = rules(kind);
+      const [top, right, bottom, left] = Y.margins_mm;
+      const line = Y.font_pt * 1.15 * Y.line_spacing;
+      const style = [`--fs:${Y.font_pt}pt`, `--line:${line.toFixed(2)}pt`,
+        `--pad:${top}mm ${r.right_margin_mm ?? right}mm ${bottom}mm ${left}mm`, `--indent:${Y.indent_cm}cm`,
+        `--code:${Y.code_pt}pt`, `--tbl:${Y.table_pt}pt`, `--h1-after:${r.h1_space_after || 0}`,
+        `--sub-before:${r.sub_space_before || 0}`, `--sub-after:${r.sub_space_after || 0}`].join(';');
+      const cls = [!Y.h1_upper && 'h1-plain', Y.h1_align === 'left' && 'h1-left', !Y.sub_indent && 'sub-flat',
+        Y.h3_italic && 'h3-italic', Y.table_caption_align === 'center' && 'tcap-center',
+        Y.table_caption_align === 'indent' && 'tcap-indent', !Y.justify && 'text-left',
+        Y.formula_where_indent === false && 'where-flush', r.tight_headings && 'tight',
+        r.spaced_blocks && 'spaced'].filter(Boolean).join(' ');
+      return { style, cls };
+    },
   };
 }
 const newItem = withSubs => ({ title: '', blocks: [newTextBlock()], ...(withSubs ? { subsections: [] } : {}) });
@@ -417,11 +439,13 @@ function titlePageHtml(doc, editAttr, editable) {
     `<span class="dv-names dv-text" ${editAttr('doc|teacher', 'посада Прізвище І. Б. (кожен з нового рядка)', 'paras')}>${mathParas(doc.teacher)}</span>`;
   const cw = courseWords(doc.meta, loc.lang);
   const dept = (doc.department || '').trim();
+  const fac = (doc.faculty || '').trim();
   const computed = {
     course_title: cw.title, topic_hint: cw.topic_hint, doc_code: doc.meta?.doc_code || '',
     course_label: cw.title.charAt(0) + cw.title.slice(1).toLowerCase(),
     academic_year: academicYear(doc.work_date), date_line: (doc.work_date || '').trim() || year,
     department_of: !dept || /^(department|dept)/i.test(dept) ? dept : `Department of ${dept}`,
+    faculty_of: !fac || /^faculty/i.test(fac) ? fac : `Faculty of ${fac}`,
   };
   const city = editable || doc.city ? field('city') : '';
 
@@ -495,7 +519,8 @@ function titlePageHtml(doc, editAttr, editable) {
     if (el.t === 'push') return '<div class="dv-push"></div>';
     return '';
   }).join('');
-  return `<section class="dv-sheet dv-title std-${loc.std}">${out}</section>`;
+  const sheet = loc.sheet(doc.kind || 'lab');
+  return `<section class="dv-sheet dv-title ${sheet.cls}" style="${sheet.style}">${out}</section>`;
 }
 
 // "2025/2026": a new academic year starts in September; a bare year counts as its spring
@@ -559,7 +584,7 @@ async function openProfileModal() {
           <div class="form-group"><label>${school ? 'Клас' : 'Група'}</label><input name="group" value="${esc(p.group || '')}" placeholder="${school ? '9-А' : 'КНТ-22-1'}"></div>
         </div>
         <div class="form-row pf-uni ${school ? 'hidden' : ''}">
-          <div class="form-group"><label>Факультет</label><input name="faculty" value="${esc(p.faculty || '')}" placeholder="Комп’ютерних наук"></div>
+          <div class="form-group"><label>Факультет</label><input name="faculty" value="${esc(p.faculty || '')}" placeholder="комп’ютерних наук"></div>
           <div class="form-group"><label>Кафедра</label><input name="department" value="${esc(p.department || '')}" placeholder="штучного інтелекту"></div>
         </div>
         <div class="form-row">
@@ -1004,6 +1029,10 @@ let reportKind   = 'lab';                       // 'lab' | 'essay' (рефера
 let reportLevel  = 'university';                // 'university' (also college) | 'school'
 let reportLanguage = 'uk';                      // document language: 'uk' | 'en' | 'it'
 let reportStandard = 'dstu';                    // formatting: 'dstu' | 'it' (Italia) | 'intl' (APA-like)
+let reportProfileId = null;                     // the user's own format profile the report is laid out by
+let reportFormat = null;                        // its copy (format_profile); null: the built-in one of the standard
+let ownProfiles = [];                           // GET /profiles: the user's own
+let libProfiles = [];                           // and the ones made from real methodologies
 const editorLocale = () => docLocale({ language: reportLanguage, standard: reportStandard });
 const editorLetters = () => editorLocale().T.appendix_letters;
 // \section*{...} names the LaTeX mode looks for: the document's language first (used for new ones)
@@ -1038,7 +1067,15 @@ async function initEditor() {
   const list = document.getElementById('institution-list');
   if (list) list.innerHTML = institutionOptions();
   document.getElementById('f-language')?.addEventListener('change', e => changeLanguage(e.target.value));
-  document.getElementById('f-standard')?.addEventListener('change', e => setDocLocale(reportLanguage, e.target.value));
+  document.getElementById('f-standard')?.addEventListener('change', e => chooseFormat(e.target.value));
+  document.getElementById('btn-fmt')?.addEventListener('click', () => openFormatEditor());
+  document.getElementById('btn-import')?.addEventListener('click', openImportDialog);
+  // ЗМІСТ can be taken away (labs often go without); kept in the report's meta
+  document.getElementById('f-toc')?.addEventListener('change', e => {
+    if (e.target.checked) delete courseMeta.no_toc; else courseMeta.no_toc = true;
+    refreshLive();
+  });
+  loadOwnProfiles();
   document.getElementById('f-institution')?.addEventListener('change', e => {
     const city = document.getElementById('f-city');
     if (city && !city.value) { city.value = cityOf(e.target.value) || ''; refreshLive(); }
@@ -1160,7 +1197,12 @@ function setDocLocale(language, standard, { quiet = false } = {}) {
   const lang = document.getElementById('f-language');
   const std = document.getElementById('f-standard');
   if (lang) lang.value = reportLanguage;
-  if (std) std.value = reportStandard;
+  if (std) {
+    // "copy": the report keeps the rules of a profile that has since been deleted
+    const copy = std.querySelector('option[value="copy"]');
+    if (copy) copy.hidden = !(reportFormat && !reportProfileId);
+    std.value = reportProfileId ? `p:${reportProfileId}` : reportFormat ? 'copy' : reportStandard;
+  }
   document.body.dataset.docStd = reportStandard;
   document.body.dataset.docUa = reportLanguage === 'uk' && reportStandard === 'dstu' ? '1' : '';
   const list = document.getElementById('institution-list');
@@ -1174,11 +1216,449 @@ function setDocLocale(language, standard, { quiet = false } = {}) {
 }
 
 // A new language brings its own standard, unless the user picked another one before
+// (a profile of their own included)
 function changeLanguage(language) {
   const ministry = document.getElementById('f-ministry');
   if (ministry && (!ministry.value.trim() || ministry.value === ministryFor(reportLanguage))) ministry.value = ministryFor(language);
-  const standard = reportStandard === DEFAULT_STANDARD[reportLanguage] ? DEFAULT_STANDARD[language] : reportStandard;
+  const standard = !reportFormat && reportStandard === DEFAULT_STANDARD[reportLanguage] ? DEFAULT_STANDARD[language] : reportStandard;
   setDocLocale(language, standard);
+}
+
+/* ── format profiles (services/profiles.py): a built-in standard or the user's own rules ── */
+async function loadOwnProfiles() {
+  try {
+    const all = await req('GET', '/profiles');
+    ownProfiles = all.own || [];
+    libProfiles = all.library || [];
+  } catch { ownProfiles = []; }
+  const fill = (id, items, prefix) => {
+    const group = document.getElementById(id);
+    if (!group) return;
+    group.innerHTML = items.map(p => `<option value="${prefix}${p.id}" translate="no">${esc(p.name)}</option>`).join('');
+    group.hidden = !items.length;
+  };
+  // a methodology the user already has a copy of is listed once, among their own
+  const own = new Set(ownProfiles.map(p => p.name));
+  fill('lib-profiles', libProfiles.filter(p => !own.has(p.name)), 'lib:');
+  fill('own-profiles', ownProfiles, 'p:');
+  setDocLocale(reportLanguage, reportStandard, { quiet: true });
+}
+
+// The "Оформлення" select: "dstu" / "it" / "intl", or "p:<id>" for one of the user's profiles
+async function chooseFormat(value) {
+  if (value.startsWith('lib:')) {
+    // a methodology from the library: the user's own copy of it, which they can then change
+    try {
+      const copy = await req('POST', `/profiles/library/${encodeURIComponent(value.slice(4))}`);
+      await loadOwnProfiles();
+      return chooseFormat(`p:${copy.id}`);
+    } catch (ex) { toast(ex.message, 'err'); setDocLocale(reportLanguage, reportStandard, { quiet: true }); return; }
+  }
+  if (value.startsWith('p:')) {
+    const profile = ownProfiles.find(p => p.id === Number(value.slice(2)));
+    if (!profile) return;
+    reportProfileId = profile.id;
+    reportFormat = profile.data;
+    setDocLocale(reportLanguage, profile.family);
+  } else if (value !== 'copy') {
+    reportProfileId = null;
+    reportFormat = null;
+    setDocLocale(reportLanguage, value);
+  } else return;
+  // the formatting is kept with the report at once, like a profile saved in its form
+  if (reportId) saveReport({ quiet: true });
+}
+
+// The fields of the profile form: [path in ProfileData, label, type, options]; a string is a group title
+const FMT_FIELDS = [
+  'Сторінка',
+  ['layout.margins_mm.0', 'Верхнє поле, мм', 'num', [5, 60, 0.5]],
+  ['layout.margins_mm.1', 'Праве поле, мм', 'num', [5, 60, 0.5]],
+  ['layout.margins_mm.2', 'Нижнє поле, мм', 'num', [5, 60, 0.5]],
+  ['layout.margins_mm.3', 'Ліве поле, мм', 'num', [5, 60, 0.5]],
+  ['layout.font_pt', 'Кегль тексту, pt', 'num', [8, 20, 1]],
+  ['layout.line_spacing', 'Міжрядковий інтервал', 'num', [1, 3, 0.05]],
+  ['layout.indent_cm', 'Абзацний відступ, см', 'num', [0, 3, 0.05]],
+  ['layout.justify', 'Вирівнювання тексту за шириною', 'bool'],
+  'Заголовки',
+  ['layout.h1_upper', 'Заголовки розділів великими літерами', 'bool'],
+  ['layout.h1_align', 'Заголовки розділів', 'sel', [['center', 'по центру'], ['left', 'ліворуч']]],
+  ['layout.sub_indent', 'Підрозділи й пункти з абзацного відступу', 'bool'],
+  ['layout.h3_italic', 'Пункти (третій рівень) курсивом', 'bool'],
+  'Підписи, номери, джерела',
+  ['layout.caption_sep', 'Підпис рисунка й таблиці', 'sel', [[' – ', 'Рисунок 1 – Назва'], [': ', 'Рисунок 1: Назва'], ['. ', 'Рисунок 1. Назва']]],
+  ['layout.table_caption_align', 'Підпис таблиці', 'sel', [['left', 'ліворуч'], ['indent', 'з абзацного відступу'], ['center', 'по центру']]],
+  ['layout.page_number', 'Номер сторінки', 'sel', [['top-right', 'угорі праворуч'], ['bottom-center', 'внизу по центру']]],
+  ['layout.reference_format', 'Номер джерела в переліку', 'sel', [['{n}. {text}', '1. Джерело'], ['[{n}] {text}', '[1] Джерело']]],
+  ['layout.code_pt', 'Кегль коду, pt', 'num', [7, 16, 1]],
+  ['layout.table_pt', 'Кегль у таблицях, pt', 'num', [7, 16, 1]],
+  ['layout.toc_upper', 'Зміст повторює великі літери заголовків', 'bool'],
+  ['layout.formula_where_indent', 'Рядок «де …» під формулою з абзацного відступу', 'bool'],
+  ['layout.hyphenation', 'Переноси слів (LaTeX)', 'bool'],
+];
+const FMT_KIND_FIELDS = [
+  ['local_numbering', 'Рисунки й таблиці нумеруються в межах розділу (2.1)', 'bool'],
+  ['new_page_sections', 'Кожен розділ з нової сторінки', 'bool'],
+  ['h1_space_after', 'Порожніх рядків після заголовка розділу', 'num', [0, 4, 1]],
+  ['sub_space_before', 'Порожніх рядків перед підрозділом', 'num', [0, 4, 1]],
+  ['sub_space_after', 'Порожніх рядків після заголовка підрозділу', 'num', [0, 4, 1]],
+  ['tight_headings', 'Без порожніх рядків між двома заголовками поспіль', 'bool'],
+  ['spaced_blocks', 'Порожній рядок до і після рисунків, формул, таблиць', 'bool'],
+  ['numbers_from_body', 'Номери сторінок лише після змісту', 'bool'],
+  ['always_references', 'Перелік джерел обов’язковий', 'bool'],
+  ['right_margin_mm', 'Своє праве поле, мм', 'opt', [5, 60, 0.5]],
+  ['page_number_pt', 'Свій кегль номера сторінки, pt', 'opt', [8, 20, 1]],
+  ['references_title', 'Заголовок переліку джерел', 'sel', [['', 'як заведено для типу роботи'], ['references', 'Перелік посилань'], ['references_course', 'Перелік джерел посилання']]],
+];
+// what MLGR does about each instruction of a methodology (services/profiles.py, Instruction)
+const FMT_STATUS = {
+  applied: 'Виконується автоматично', check: 'Перевіряється', planned: 'Заплановано',
+  student: 'Залежить від вас', manual: 'Зробіть вручну', info: 'Довідка',
+};
+
+/* ── an uploaded methodology: the model reads all of it, part by part (methodology_import.py) ── */
+let importPoll = null;
+
+async function uploadMethodology(file) {
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch(`${API_URL}/profiles/imports`, {
+    method: 'POST', headers: { Authorization: `Bearer ${auth.token()}` }, body: fd,
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(Array.isArray(body.detail) ? body.detail[0]?.msg : (body.detail || 'Не вдалося завантажити файл'));
+  return body;
+}
+
+async function openImportDialog() {
+  let job = await req('GET', '/profiles/imports/latest').catch(() => null);
+  const box = document.createElement('div');
+  box.className = 'modal-wrap';
+  box.innerHTML = `
+    <div class="modal card imp-modal" role="dialog" aria-modal="true" aria-label="Методичка">
+      <div class="panel-head"><h2 class="panel-title">Оформлення за вашою методичкою</h2>
+        <button type="button" class="pv-icon-btn" data-close title="Закрити">${ICONS.x}</button></div>
+      <div class="panel-body imp-body"></div>
+    </div>`;
+  document.body.appendChild(box);
+  const body = box.querySelector('.imp-body');
+  let timer = null;
+  const close = () => { clearTimeout(timer); document.removeEventListener('keydown', onKey, true); box.remove(); watchImport(job); };
+  const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', onKey, true);
+  clearInterval(importPoll);
+
+  const pick = () => {
+    body.innerHTML = `
+      <p class="fmt-note">Завантажте методичні вказівки свого закладу (PDF з текстом або DOCX, до 15 МБ). Модель прочитає документ повністю, речення за реченням, і випише всі вказівки. Для кожної ви побачите, що з нею робить MLGR, а решту речень (заголовки, зміст, приклади) теж можна переглянути. Документ на 25–30 сторінок читається до 20 хвилин: безкоштовна модель має ліміт на хвилину. Вікно можна закрити — результат чекатиме тут.</p>
+      <label class="imp-drop"><input type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg><b>Оберіть файл</b><span>або перетягніть його сюди</span></label>`;
+    const drop = body.querySelector('.imp-drop');
+    const input = drop.querySelector('input');
+    const send = async file => {
+      if (!file) return;
+      body.innerHTML = '<p class="fmt-note">Завантажуємо й дістаємо текст…</p>';
+      try { job = await uploadMethodology(file); show(); } catch (ex) { toast(ex.message, 'err'); pick(); }
+    };
+    input.addEventListener('change', () => send(input.files[0]));
+    drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+    drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); send(e.dataTransfer.files[0]); });
+  };
+
+  const show = () => {
+    clearTimeout(timer);
+    if (!job) return pick();
+    const name = `<p class="imp-file" translate="no">${esc(job.filename || 'методичка')}${job.pages ? ` · ${job.pages} с.` : ''}</p>`;
+    if (job.status === 'done') {
+      const list = job.profile?.source?.instructions || [];
+      const count = st => list.filter(i => i.status === st).length;
+      body.innerHTML = `${name}
+        <p class="imp-title" translate="no">${esc(job.title || '')}</p>
+        <p class="fmt-note">Прочитано${job.profile?.source?.sentences ? ` речень: ${job.profile.source.sentences}` : ''}. Вказівок: ${list.length}.</p>
+        <div class="fmt-chips">${Object.keys(FMT_STATUS).filter(count).map(st => `<span class="fmt-chip st-${st}">${esc(FMT_STATUS[st])} · ${count(st)}</span>`).join('')}</div>
+        <div class="fmt-actions">
+          <button type="button" class="btn btn-ghost btn-sm" data-imp="dismiss">Відкинути</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-imp="other">Інший файл</button>
+          <button type="button" class="btn btn-primary btn-sm" data-imp="review">Переглянути й зберегти</button>
+        </div>`;
+      return;
+    }
+    if (job.status === 'error') {
+      body.innerHTML = `${name}<p class="imp-error">${esc(job.error || 'Не вдалося прочитати методичку')}</p>
+        <p class="fmt-note">Прочитано частин: ${job.parts_done} з ${job.parts_total || '?'} — вони збережені, повтор продовжить з наступної.</p>
+        <div class="fmt-actions">
+          <button type="button" class="btn btn-ghost btn-sm" data-imp="other">Інший файл</button>
+          <button type="button" class="btn btn-primary btn-sm" data-imp="retry">Спробувати ще раз</button>
+        </div>`;
+      return;
+    }
+    const total = job.parts_total || 0;
+    const part = Math.min(total, job.parts_done + 1);
+    const resume = /^day:\d+$/.test(job.stage || '')
+      ? new Date(Number(job.stage.slice(4)) * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+    const stage = resume ? `Денний ліміт безкоштовної моделі вичерпано. Продовжимо самі приблизно о ${resume}, прочитане збережено.`
+      : job.stage === 'waiting' ? 'Модель зараз зайнята — чекаємо й продовжимо самі…'
+      : !total ? 'Готуємося читати…'
+      : job.stage === 'checking' ? `Перечитуємо частину ${part} з ${total}, щоб нічого не пропустити…`
+      : `Читаємо частину ${part} з ${total}…`;
+    const pct = total ? Math.round(100 * job.parts_done / total) : 3;
+    body.innerHTML = `${name}
+      <div class="imp-bar"><i style="width:${Math.max(3, pct)}%"></i></div>
+      <p class="imp-stage">${esc(stage)}</p>
+      <p class="fmt-note">Можна закрити це вікно й працювати далі: прочитане зберігається, а результат чекатиме тут.</p>`;
+    timer = setTimeout(async () => {
+      try { job = await req('GET', `/profiles/imports/${job.id}`); } catch { /* try again */ }
+      if (document.body.contains(box)) show();
+    }, 3000);
+  };
+
+  box.addEventListener('click', async e => {
+    if (e.target.closest('[data-close]')) return close();
+    const act = e.target.closest('[data-imp]')?.dataset.imp;
+    if (!act) return;
+    try {
+      if (act === 'review') {
+        const done = job;
+        job = null;
+        close();
+        openFormatEditor({ draft: done.profile, name: (done.title || done.filename || '').slice(0, 200), importId: done.id });
+      } else if (act === 'dismiss') {
+        await req('DELETE', `/profiles/imports/${job.id}`);
+        job = null; pick();
+      } else if (act === 'other') {
+        if (job?.status === 'done' || job?.status === 'error') await req('DELETE', `/profiles/imports/${job.id}`).catch(() => {});
+        job = null; pick();
+      } else if (act === 'retry') {
+        job = await req('POST', `/profiles/imports/${job.id}/retry`); show();
+      }
+    } catch (ex) { toast(ex.message, 'err'); }
+  });
+  show();
+}
+
+// The dialog was closed while the model reads: tell the user when it is done
+function watchImport(job) {
+  clearInterval(importPoll);
+  if (!job || !['queued', 'running'].includes(job.status)) return;
+  importPoll = setInterval(async () => {
+    const now = await req('GET', `/profiles/imports/${job.id}`).catch(() => null);
+    if (!now || ['queued', 'running'].includes(now.status)) return;
+    clearInterval(importPoll);
+    toast(now.status === 'done' ? 'Методичку прочитано — відкрийте «Методичка», щоб переглянути профіль'
+      : (now.error || 'Не вдалося прочитати методичку'), now.status === 'done' ? 'ok' : 'err');
+  }, 10000);
+}
+const FMT_FAMILIES = [['dstu', 'ДСТУ 3008:2015 (Україна)'], ['it', 'Італія (університети)'], ['intl', 'Міжнародне (APA)']];
+
+// The methodology a profile was made from: every instruction and what MLGR does about it.
+// Its text stays as written (translate="no").
+// skippedUrl: where the sentences that are not instructions are (an uploaded methodology)
+function sourceBlock(source, skippedUrl = '') {
+  const list = source?.instructions || [];
+  if (!list.length) return '';
+  const count = st => list.filter(i => i.status === st).length;
+  const chips = Object.keys(FMT_STATUS).filter(count)
+    .map(st => `<button type="button" class="fmt-chip st-${st}" data-st="${st}">${esc(FMT_STATUS[st])} · ${count(st)}</button>`).join('');
+  const sections = [];
+  for (const i of list) {
+    if (sections.at(-1)?.name !== i.section) sections.push({ name: i.section, items: [] });
+    sections.at(-1).items.push(i);
+  }
+  return `<div class="fmt-source">
+      <p class="fmt-group">Методичка</p>
+      <p class="fmt-src-title" translate="no">${esc(source.title)}</p>
+      <p class="fmt-note">Усі вказівки методички (${list.length}) і що з кожною робить MLGR:</p>
+      <div class="fmt-chips"><button type="button" class="fmt-chip on" data-st="">Усі · ${list.length}</button>${chips}</div>
+      <details><summary>Показати вказівки</summary>
+        <div class="fmt-ins">${sections.map(s => `<p class="fmt-sec" translate="no">${esc(s.name)}</p><ul>${s.items.map(i => `
+          <li data-status="${i.status}"><span class="fmt-chip st-${i.status}">${esc(FMT_STATUS[i.status])}</span>
+            <div><b translate="no">${esc(i.id)}</b> <span translate="no">${esc(i.text)}</span>${i.how ? `<small translate="no">${esc(i.how)}</small>` : ''}</div></li>`).join('')}</ul>`).join('')}
+        </div></details>
+      ${source.sentences ? `<p class="fmt-note">Прочитано речень: ${source.sentences}. Не вказівки (заголовки, зміст, приклади): ${source.skipped}.</p>` : ''}
+      ${skippedUrl && source.skipped ? `<details class="fmt-skipped" data-url="${esc(skippedUrl)}"><summary>Показати речення, що не стали вказівками</summary>
+        <div class="fmt-ins"><p class="fmt-note">Завантаження…</p></div></details>` : ''}
+    </div>`;
+}
+
+// the sentences of a methodology that were not taken for instructions, loaded when opened
+async function loadSkipped(details) {
+  if (details.dataset.loaded) return;
+  details.dataset.loaded = '1';
+  const box = details.querySelector('.fmt-ins');
+  try {
+    const list = await req('GET', details.dataset.url);
+    box.innerHTML = list.length
+      ? `<p class="fmt-note">Перегляньте, чи немає тут вимоги, яку модель пропустила.</p><ul>${list.map(s => `
+          <li class="skipped${s.heading ? ' heading' : ''}"><b translate="no">${s.n}</b><span translate="no">${esc(s.text)}</span></li>`).join('')}</ul>`
+      : '<p class="fmt-note">Таких речень немає.</p>';
+  } catch (err) {
+    delete details.dataset.loaded;
+    box.innerHTML = `<p class="fmt-note">${esc(err.message || 'Не вдалося завантажити')}</p>`;
+  }
+}
+
+const pathGet = (obj, path) => path.split('.').reduce((o, k) => o?.[k], obj);
+function pathSet(obj, path, value) {
+  const keys = path.split('.');
+  const last = keys.pop();
+  keys.reduce((o, k) => o[k], obj)[last] = value;
+}
+
+// The profile form: what the report is laid out by now, changed field by field; the live
+// preview follows the draft. Saved as a profile of the user's own (new or the one in use).
+// opts (an uploaded methodology read by the model): { draft, name, importId } — a new profile
+// to check before it is saved
+async function openFormatEditor(opts = {}) {
+  await loadTemplates().catch(() => {});
+  const presets = DOC_TPL?.locales?.presets || {};
+  const editing = opts.draft ? null : ownProfiles.find(p => p.id === reportProfileId) || null;
+  // the profile itself (with its methodology's instructions), not the report's copy of its rules
+  const base = opts.draft || editing?.data || reportFormat || presets[reportStandard];
+  if (!base) { toast('Не вдалося завантажити шаблони титулок', 'err'); return; }
+  const draft = JSON.parse(JSON.stringify(base));
+  const before = { id: reportProfileId, format: reportFormat, standard: reportStandard };
+  let kind = KIND_TEXT[reportKind] ? reportKind : 'lab';
+
+  const input = (path, label, type, opt, value) => {
+    const id = `fmt-${path.replace(/\./g, '-')}`;
+    if (type === 'bool') {
+      return `<label class="check"><input type="checkbox" id="${id}" data-path="${path}" ${value ? 'checked' : ''}> ${label}</label>`;
+    }
+    const control = type === 'sel'
+      ? `<select id="${id}" data-path="${path}">${opt.map(([v, t]) => `<option value="${esc(v)}" ${v === (value ?? '') ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`
+      : `<input id="${id}" type="number" data-path="${path}" data-type="${type}" min="${opt[0]}" max="${opt[1]}" step="${opt[2]}" value="${value ?? ''}" ${type === 'opt' ? 'placeholder="як для сторінки"' : ''}>`;
+    return `<div class="form-group"><label for="${id}">${label}</label>${control}</div>`;
+  };
+  const fields = (list, prefix = '') => {
+    let html = '', open = false;
+    for (const f of list) {
+      if (typeof f === 'string') {
+        if (open) html += '</div>';
+        html += `<p class="fmt-group">${esc(f)}</p><div class="fmt-grid">`;
+        open = true;
+      } else {
+        html += input(prefix + f[0], f[1], f[2], f[3], pathGet(draft, prefix + f[0]));
+      }
+    }
+    return open ? html + '</div>' : html;
+  };
+  const kindBlock = () => `<div class="fmt-grid">${FMT_KIND_FIELDS.map(f => input(`kinds.${kind}.${f[0]}`, f[1], f[2], f[3], draft.kinds[kind][f[0]])).join('')}</div>`;
+
+  const box = document.createElement('div');
+  box.className = 'modal-wrap fmt-wrap';   // docked on the left: the document stays in view
+  box.innerHTML = `
+    <form class="modal card fmt-modal" role="dialog" aria-modal="true" aria-label="Оформлення">
+      <div class="panel-head"><h2 class="panel-title">Оформлення</h2>
+        <button type="button" class="pv-icon-btn" data-close title="Закрити">${ICONS.x}</button></div>
+      <div class="panel-body">
+        ${opts.draft
+          ? '<p class="fmt-notice">Модель прочитала методичку й склала профіль. Перевірте налаштування і список вказівок: документ праворуч уже оформлений за ними. Модель могла помилитися — виправте, що потрібно, і збережіть.</p>'
+          : '<p class="fmt-note">Налаштуйте оформлення під свою методичку. Документ праворуч змінюється одразу; збережений профіль можна обирати для інших робіт.</p>'}
+        <div class="fmt-grid">
+          <div class="form-group"><label for="fmt-name">Назва профілю</label>
+            <input id="fmt-name" maxlength="200" value="${esc(editing?.name || opts.name || '')}" placeholder="Напр.: ХНУРЕ, економіка, 2022"></div>
+          <div class="form-group"><label for="fmt-family">Основа: титулка і структура</label>
+            <select id="fmt-family">${FMT_FAMILIES.map(([v, t]) => `<option value="${v}" ${v === draft.family ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
+        </div>
+        ${sourceBlock(draft.source, opts.importId ? `/profiles/imports/${opts.importId}/skipped` : editing ? `/profiles/${editing.id}/skipped` : '')}
+        ${fields(FMT_FIELDS)}
+        <p class="fmt-group">Правила для типу роботи</p>
+        <div class="seg" id="fmt-kind">${Object.keys(KIND_TEXT).map(k => `<button type="button" data-k="${k}" class="${k === kind ? 'on' : ''}">${esc(KIND_TEXT[k].heading)}</button>`).join('')}</div>
+        <div id="fmt-kind-fields">${kindBlock()}</div>
+        <div class="fmt-actions">
+          ${editing ? '<button type="button" class="btn btn-ghost btn-sm danger" data-act="delete">Видалити профіль</button>' : ''}
+          <button type="button" class="btn btn-ghost btn-sm" data-close>Скасувати</button>
+          ${editing ? '<button type="button" class="btn btn-secondary btn-sm" data-act="new">Зберегти як новий</button>' : ''}
+          <button type="submit" class="btn btn-primary btn-sm">${editing ? 'Зберегти зміни' : 'Зберегти профіль'}</button>
+        </div>
+      </div>
+    </form>`;
+  document.body.appendChild(box);
+  const form = box.querySelector('form');
+
+  // the document follows the draft while the form is open
+  const preview = () => { reportFormat = draft; refreshLive(); };
+  preview();
+  const close = (restore = true) => {
+    document.removeEventListener('keydown', onKey, true);
+    box.remove();
+    if (restore) { reportProfileId = before.id; reportFormat = before.format; setDocLocale(reportLanguage, before.standard); }
+  };
+  const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', onKey, true);
+
+  form.addEventListener('input', e => {
+    const el = e.target;
+    if (el.id === 'fmt-family') { draft.family = el.value; return preview(); }
+    if (!el.dataset.path) return;
+    let value;
+    if (el.type === 'checkbox') value = el.checked;
+    else if (el.type === 'number') value = el.value === '' ? (el.dataset.type === 'opt' ? null : undefined) : Number(el.value);
+    else value = el.value === '' ? null : el.value;    // a select's "as usual"
+    if (value === undefined) return;
+    pathSet(draft, el.dataset.path, value);
+    preview();
+  });
+  // the document behind can still be scrolled; a click beside the form does not throw the draft away
+  box.addEventListener('wheel', e => {
+    if (e.target === box) document.getElementById('live-pages')?.parentElement?.scrollBy(0, e.deltaY);
+  }, { passive: true });
+  box.addEventListener('toggle', e => {   // 'toggle' does not bubble: caught on the way down
+    if (e.target.matches?.('.fmt-skipped') && e.target.open) loadSkipped(e.target);
+  }, true);
+  box.addEventListener('click', async e => {
+    if (e.target.closest('[data-close]')) return close();
+    const k = e.target.closest('#fmt-kind [data-k]')?.dataset.k;
+    if (k) {
+      kind = k;
+      form.querySelectorAll('#fmt-kind [data-k]').forEach(b => b.classList.toggle('on', b.dataset.k === k));
+      form.querySelector('#fmt-kind-fields').innerHTML = kindBlock();
+      return;
+    }
+    const st = e.target.closest('[data-st]')?.dataset.st;
+    if (st !== undefined) {
+      form.querySelectorAll('[data-st]').forEach(b => b.classList.toggle('on', b.dataset.st === st));
+      form.querySelectorAll('.fmt-ins li[data-status]').forEach(li => { li.hidden = !!st && li.dataset.status !== st; });
+      form.querySelectorAll('.fmt-ins .fmt-sec').forEach(h => {
+        h.hidden = ![...h.nextElementSibling.children].some(li => !li.hidden);
+      });
+      const list = form.querySelector('.fmt-source details:not(.fmt-skipped)');
+      if (list) list.open = true;
+      return;
+    }
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'new') save(true);
+    if (act === 'delete' && confirm('Видалити цей профіль? Звіти збережуть своє оформлення.')) {
+      try {
+        await req('DELETE', `/profiles/${editing.id}`);
+        await loadOwnProfiles();
+        reportProfileId = null;
+        reportFormat = before.format;
+        close(false);
+        setDocLocale(reportLanguage, reportStandard);
+        toast('Профіль видалено');
+      } catch (ex) { toast(ex.message, 'err'); }
+    }
+  });
+  form.addEventListener('submit', e => { e.preventDefault(); save(!editing); });
+
+  async function save(asNew) {
+    const name = form.querySelector('#fmt-name').value.trim();
+    if (!name) { form.querySelector('#fmt-name').focus(); toast('Вкажіть назву профілю', 'err'); return; }
+    try {
+      const saved = asNew
+        ? await req('POST', '/profiles', { name, data: draft, ...(opts.importId ? { import_id: opts.importId } : {}) })
+        : await req('PUT', `/profiles/${editing.id}`, { name, data: draft });
+      await loadOwnProfiles();
+      reportProfileId = saved.id;
+      reportFormat = saved.data;
+      close(false);
+      setDocLocale(reportLanguage, saved.family);
+      if (reportId) await saveReport({ quiet: true });
+      toast('Профіль збережено');
+    } catch (ex) { toast(ex.message, 'err'); }
+  }
 }
 
 function setLevel(level, { quiet = false } = {}) {
@@ -1272,6 +1752,7 @@ function currentDoc() {
   const v = id => document.getElementById(id)?.value ?? '';
   return {
     kind: reportKind, level: reportLevel, language: reportLanguage, standard: reportStandard,
+    format_profile: reportFormat,
     ministry: v('f-ministry'), institution: v('f-institution'), city: v('f-city'),
     title: v('f-title'), discipline: v('f-discipline'), group: v('f-group'),
     faculty: v('f-faculty'), department: v('f-department'),
@@ -1356,9 +1837,13 @@ async function loadReport(id) {
 
     sections = toEditableSections(r.sections);
     courseMeta = r.meta && typeof r.meta === 'object' ? { ...r.meta } : {};
+    const tocBox = document.getElementById('f-toc');
+    if (tocBox) tocBox.checked = !courseMeta.no_toc;
     fillCourseCard();
     reportImages = imgs || [];
     setMode(r.editor_mode === 'latex' ? 'latex' : 'form');
+    reportProfileId = r.profile_id ?? null;
+    reportFormat = r.format_profile ?? null;
     setDocLocale(r.language || 'uk', r.standard || 'dstu', { quiet: true });
     setLevel(r.level, { quiet: true });
     setKind(KIND_TEXT[r.kind] ? r.kind : 'lab');
@@ -1605,7 +2090,7 @@ function blockCardHtml(path, k, b, total, no) {
   if (b.type === 'text') {
     body = `
       <textarea rows="3" data-f="text" placeholder="Текст. Формула всередині рядка — у доларах: $E = mc^2$">${esc(b.text)}</textarea>
-      <div class="inline-preview ${hasInlineMath(b.text) ? '' : 'hidden'}">${(b.text || '').split('\n').filter(l => l.trim()).map(inlineHtml).join('<br>')}</div>`;
+      <div translate="no" class="inline-preview ${hasInlineMath(b.text) ? '' : 'hidden'}">${(b.text || '').split('\n').filter(l => l.trim()).map(inlineHtml).join('<br>')}</div>`;
   } else if (b.type === 'code') {
     body = `
       <div class="code-wrap">
@@ -1862,7 +2347,7 @@ function renderOutline() {
     <div class="ol-item">
       <a href="#sec-${i}" class="ol-link" data-target="sec-${i}" data-sec="${i}">
         <span class="ol-num">${labels[i]}</span>
-        <span class="ol-title ${s.title.trim() ? '' : 'untitled'}">${esc(s.title.trim() || 'Без назви')}</span>
+        <span class="ol-title ${s.title.trim() ? '' : 'untitled'}" ${s.title.trim() ? 'translate="no"' : ''}>${esc(s.title.trim() || 'Без назви')}</span>
       </a>
       ${latex ? '' : `<span class="ol-actions">
         <button class="pv-icon-btn" title="Вище" ${first ? 'disabled' : ''} data-move="${i}" data-dir="-1">${ICONS.up}</button>
@@ -1873,7 +2358,7 @@ function renderOutline() {
     ${(s.subsections || []).map((sub, j) => `
     <a href="#sec-${i}-${j}" class="ol-link ol-sub" data-target="sec-${i}-${j}" data-sec="${i}" data-sub="${j}">
       <span class="ol-num">${labels[i]}.${j + 1}</span>
-      <span class="ol-title ${sub.title.trim() ? '' : 'untitled'}">${esc(sub.title.trim() || 'Без назви')}</span>
+      <span class="ol-title ${sub.title.trim() ? '' : 'untitled'}" ${sub.title.trim() ? 'translate="no"' : ''}>${esc(sub.title.trim() || 'Без назви')}</span>
     </a>`).join('')}`;
   };
   const main = sections.map((s, i) => s.appendix ? '' : row(s, i)).join('');
@@ -2415,6 +2900,9 @@ function titlePayload() {
     level:            reportLevel,
     language:         reportLanguage,
     standard:         reportStandard,
+    // a profile of the user's own, or null for the built-in one of the standard; a report whose
+    // profile was deleted keeps its copy (the field is left out)
+    ...(reportProfileId ? { profile_id: reportProfileId } : reportFormat ? {} : { profile_id: null }),
     ministry:         v('f-ministry'),
     institution:      v('f-institution'),
     city:             v('f-city'),
@@ -3027,13 +3515,17 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
   const meta = doc.meta || {};
   const loc = docLocale(doc);
   const { T, up } = loc;
+  const tocUp = loc.Y.toc_upper === false ? (s => s) : up;   // ЗМІСТ in capitals or as written
   const sep = loc.Y.caption_sep;
+  const rules = loc.rules(kind);           // the kind's structure rules from the format profile
+  const sheet = loc.sheet(kind);
   const editAttr = (bind, ph, k = 'line') => editable
     ? `data-bind="${bind}" data-kind="${k}" data-ph="${esc(ph)}" contenteditable="${k === 'paras' ? 'true' : PLAIN_EDIT}" spellcheck="true"`
     : `data-bind="${bind}" data-kind="${k}" data-ph="${esc(ph)}"`;
   const textBlock = (bind, ph, text) =>
     `<div class="dv-text ${hasInlineMath(text) ? 'has-math' : ''}" ${editAttr(bind, ph, 'paras')}>${mathParas(text)}</div>`;
-  const pagebreak = essayLike ? '<div class="dv-pagebreak" aria-hidden="true"><span>нова сторінка</span></div>' : '';
+  const newPages = rules.new_page_sections ?? essayLike;
+  const pagebreak = newPages ? '<div class="dv-pagebreak" aria-hidden="true"><span>нова сторінка</span></div>' : '';
   const titlePage = titlePageHtml(doc, editAttr, editable);
   const labels = sectionLabels(doc.sections, T.appendix_letters);
 
@@ -3048,11 +3540,14 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
     const place = depth === 1 ? (isApp ? 'Назва додатка' : 'Назва розділу') : depth === 2 ? 'Назва підрозділу' : 'Назва пункту';
     const title = item.title.trim() || (depth === 1 ? (isApp ? '' : `${T.section} ${label}`) : `${depth === 2 ? T.subsection : T.item} ${label}`);
     const no = k => ctx.local ? `${ctx.sec}.${++ctx.c[k]}` : String(++global[k]);
-    toc.push([isApp ? `${up(T.appendix)} ${label} ${item.title.trim()}` : `${label} ${depth === 1 ? up(title) : title}`, Math.min(depth, 3), path, label, isApp]);
+    toc.push([isApp ? `${tocUp(T.appendix)} ${label} ${item.title.trim()}` : `${label} ${depth === 1 ? tocUp(title) : title}`, Math.min(depth, 3), path, label, isApp]);
+    // a heading with nothing under it before the next heading (report_outline.py: no blank lines between them)
+    const bare = !item.blocks.some(b => b.type !== 'text' || (b.text || '').trim()) && !imagesIn(images, path).length
+      && depth < 3 && (item.subsections || []).length > 0;
 
     let html = `
         ${depth === 1 ? pagebreak : ''}
-        <div class="dv-block depth-${depth}" id="dv-${path.replaceAll('.', '-')}" data-path="${path}">
+        <div class="dv-block depth-${depth} ${bare ? 'dv-bare' : ''}" id="dv-${path.replaceAll('.', '-')}" data-path="${path}">
           ${editable ? `<div class="dv-hover">
             ${depth < 3 ? `<button data-act="sub" data-path="${path}" title="Додати ${depth === 1 ? 'підрозділ' : 'пункт'}">${ICONS.plus} ${depth === 1 ? 'Підрозділ' : 'Пункт'}</button>` : ''}
             <button data-act="addtext" data-path="${path}" title="Додати абзац тексту">${ICONS.text} Текст</button>
@@ -3071,7 +3566,9 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
       const del = editable && (b.type !== 'text' || item.blocks.length > 1)
         ? `<button class="dv-blk-del" data-act="blkdel" data-path="${path}" data-k="${k}" title="Видалити блок">${ICONS.x}</button>` : '';
       if (b.type === 'text') {
-        html += `<div class="dv-blk">${del}${textBlock(bind, 'Текст — що зроблено, які результати', b.text)}</div>`;
+        // «де …» right under a formula: the formula's legend
+        const where = item.blocks[k - 1]?.type === 'formula' && /^\s*(де|where|dove)(?=[\s:]|$)/i.test(b.text || '');
+        html += `<div class="dv-blk ${where ? 'dv-where' : ''}">${del}${textBlock(bind, 'Текст — що зроблено, які результати', b.text)}</div>`;
       } else if (b.type === 'code') {
         html += `<div class="dv-blk">${del}<p class="dv-cap-left" data-cap-of="${path}" data-sep="${esc(sep)}">${esc(loc.cap('listing', no('listing'), title))}</p>
           <pre class="dv-code" ${editAttr(bind, 'Код', 'code')}>${esc((b.code || '').replace(/\r/g, ''))}</pre></div>`;
@@ -3112,14 +3609,14 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
   };
 
   const sectionHtml = (s, i) => {
-    const local = essayLike || s.appendix;
+    const local = (rules.local_numbering ?? essayLike) || s.appendix;
     const ctx = { sec: labels[i], local, c: { listing: 0, figure: 0, table: 0, formula: 0 } };
     return itemHtml(s, String(i), 1, labels[i], ctx);
   };
 
   const refs = doc.bibliography || [];
-  const showRefs = essayLike || refs.length > 0;
-  const refsTitle = course ? T.references_course : T.references;
+  const showRefs = (rules.always_references ?? essayLike) || refs.length > 0;
+  const refsTitle = rules.references_title ? T[rules.references_title] : course ? T.references_course : T.references;
   const abbreviations = essayLike && docLines(meta.abbreviations).length;
   const front = essayLike
     ? { title: T.introduction, bind: 'doc|introduction', ph: course ? 'Вступ: актуальність, мета, задачі, об’єкт і предмет' : 'Вступ: актуальність теми, мета реферату', text: doc.introduction }
@@ -3130,20 +3627,20 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
   const apps = doc.sections.map((s, i) => s.appendix ? sectionHtml(s, i) : '').join('');
   const appToc = toc.splice(0);
   const tocRows = [
-    ...(abbreviations ? [[up(T.abbreviations), 1]] : []),
-    [up(front.title), 1], ...mainToc, [up(T.conclusions), 1],
-    ...(showRefs ? [[up(refsTitle), 1]] : []), ...appToc,
+    ...(abbreviations ? [[tocUp(T.abbreviations), 1]] : []),
+    [tocUp(front.title), 1], ...mainToc, [tocUp(T.conclusions), 1],
+    ...(showRefs ? [[tocUp(refsTitle), 1]] : []), ...appToc,
   ];
-  const std = `std-${loc.std}`;
 
   return titlePage
-    + (course && meta.task_sheet && loc.ua ? taskSheetsHtml(doc) : '') + `
-      <section class="dv-sheet dv-toc ${std}" lang="${loc.lang}">
+    + (course && meta.task_sheet && loc.ua ? taskSheetsHtml(doc) : '')
+    + (meta.no_toc ? '' : `
+      <section class="dv-sheet dv-toc ${sheet.cls}" style="${sheet.style}" lang="${loc.lang}">
         <p class="dv-toc-title">${esc(up(T.contents))}</p>
         ${tocRows.map(([t, l, path, num, isApp]) => `<p class="dv-toc-row l${l}"><span ${path !== undefined ? `data-toc-path="${path}" data-num="${num}" data-app="${isApp ? 1 : ''}"` : ''}>${esc(t)}</span><i></i></p>`).join('')}
         <p class="dv-note">Зміст складається автоматично; номери сторінок з'являться в документі (вкладка PDF).</p>
-      </section>
-      <section class="dv-sheet dv-body ${std} ${essayLike ? 'is-essay' : ''} ${course ? 'is-course' : ''}" lang="${loc.lang}">
+      </section>`) + `
+      <section class="dv-sheet dv-body ${sheet.cls} ${essayLike ? 'is-essay' : ''} ${course ? 'is-course' : ''}" style="${sheet.style}" lang="${loc.lang}">
         ${abbreviations ? `<h1 class="dv-h">${esc(T.abbreviations)}</h1>${textBlock('meta|abbreviations', 'Термін – пояснення', meta.abbreviations)}${pagebreak}` : ''}
         <h1 class="dv-h">${esc(front.title)}</h1>
         ${textBlock(front.bind, front.ph, front.text)}

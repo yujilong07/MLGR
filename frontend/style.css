@@ -218,6 +218,66 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--f
 
 .sec-num { white-space: nowrap; }
 
+/* format profile: the select with its "Налаштувати" button, and the profile form */
+.fmt-row { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.fmt-row select { flex: 1 1 100%; min-width: 0; }
+.fmt-row .btn { padding-inline: 6px; }
+.fmt-modal { width: min(860px, calc(100vw - 32px)); max-height: calc(100vh - 48px); display: flex; flex-direction: column; }
+.fmt-modal .panel-body { overflow-y: auto; padding-bottom: 0; }
+@media (min-width: 1100px) {
+  .modal-wrap.fmt-wrap { place-items: stretch start; background: rgba(6, 6, 7, 0.12); }
+  .fmt-wrap .fmt-modal { width: min(560px, 42vw); height: calc(100vh - 32px); max-height: none; }
+}
+.fmt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 16px; }
+.fmt-group { margin: 14px 0 6px; font-size: 0.72rem; font-weight: 600; color: var(--fg-3); text-transform: uppercase; letter-spacing: 0.04em; }
+.fmt-grid .check { align-self: end; padding-bottom: 8px; }
+.fmt-note { font-size: 0.8rem; color: var(--fg-3); }
+.fmt-actions { position: sticky; bottom: 0; display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 14px; padding: 12px 0 16px; background: var(--bg); border-top: 1px solid var(--border); }
+.fmt-actions .danger { margin-right: auto; color: var(--err); }
+.fmt-notice { padding: 10px 12px; border-radius: 8px; background: #fff5e0; color: #6b4600; font-size: 0.82rem; line-height: 1.45; }
+.imp-modal { width: min(560px, calc(100vw - 32px)); }
+.imp-body { gap: 12px; }
+.imp-drop { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 28px 16px; border: 1.5px dashed var(--border-strong); border-radius: 12px; cursor: pointer; color: var(--fg-2); text-align: center; transition: background var(--t), border-color var(--t); }
+.imp-drop:hover, .imp-drop.over { background: var(--bg-subtle); border-color: var(--fg-3); }
+.imp-drop .icon { width: 26px; height: 26px; }
+.imp-drop span { font-size: 0.8rem; color: var(--fg-3); }
+.imp-file { font-size: 0.8rem; color: var(--fg-3); }
+.imp-title { font-size: 0.9rem; font-weight: 600; color: var(--fg); }
+.imp-bar { height: 6px; border-radius: 999px; background: var(--bg-muted); overflow: hidden; }
+.imp-bar i { display: block; height: 100%; background: var(--fg); border-radius: inherit; transition: width 0.6s ease; }
+.imp-stage { font-size: 0.86rem; color: var(--fg); }
+.imp-error { padding: 10px 12px; border-radius: 8px; background: var(--err-bg); color: var(--err); font-size: 0.84rem; }
+.fmt-chip.st-manual { background: #fdecec; color: #a12a2a; border-color: #f3c6c6; }
+.fmt-chip.on.st-manual { box-shadow: 0 0 0 1.5px currentColor; }
+.fmt-source { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-subtle); }
+.fmt-source .fmt-group { margin-top: 0; }
+.fmt-src-title { font-size: 0.84rem; color: var(--fg); }
+.fmt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.fmt-chip { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); color: var(--fg-2); font-size: 0.74rem; white-space: nowrap; cursor: pointer; }
+.fmt-chip.on { border-color: var(--fg); color: var(--fg); font-weight: 600; }
+.fmt-chip.st-applied { background: #e9f7ef; color: #17663a; border-color: #bfe5cd; }
+.fmt-chip.st-check { background: #eaf1fd; color: #1d4f9c; border-color: #c4d7f5; }
+.fmt-chip.st-planned { background: #fff5e0; color: #8a5a00; border-color: #f1d9a3; }
+.fmt-chip.st-student { background: #f3eefc; color: #5b3a99; border-color: #d9cbf2; }
+.fmt-chip.st-info { background: var(--bg-muted); color: var(--fg-3); }
+.fmt-chip.on.st-applied, .fmt-chip.on.st-check, .fmt-chip.on.st-planned, .fmt-chip.on.st-student, .fmt-chip.on.st-info { box-shadow: 0 0 0 1.5px currentColor; }
+.fmt-source summary { cursor: pointer; font-size: 0.82rem; color: var(--fg-2); }
+.fmt-ins { max-height: 46vh; overflow-y: auto; margin-top: 8px; padding-right: 4px; }
+.fmt-ins .fmt-sec { margin: 10px 0 4px; font-size: 0.78rem; font-weight: 600; color: var(--fg); }
+.fmt-ins ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.fmt-ins li { display: grid; grid-template-columns: 150px 1fr; gap: 8px; align-items: start; font-size: 0.8rem; color: var(--fg-2); line-height: 1.4; }
+.fmt-ins li .fmt-chip { cursor: default; justify-content: center; white-space: normal; text-align: center; }
+.fmt-ins li small { display: block; margin-top: 2px; color: var(--fg-3); font-size: 0.75rem; }
+.fmt-ins li b { color: var(--fg); font-weight: 600; }
+@media (prefers-color-scheme: dark) {
+  .fmt-chip.st-applied { background: #12301f; color: #7fd6a2; border-color: #1f4d33; }
+  .fmt-chip.st-check { background: #13233d; color: #8db4f0; border-color: #22406b; }
+  .fmt-chip.st-planned { background: #33270d; color: #f0c56b; border-color: #5a4417; }
+  .fmt-chip.st-student { background: #261a3d; color: #c0a5f0; border-color: #41306a; }
+  .fmt-chip.st-manual { background: #3a1616; color: #f0a0a0; border-color: #632626; }
+  .fmt-notice { background: #33270d; color: #f0c56b; }
+}
+
 /* the axolotl logo brings its own background */
 img.brand-mark { display: block; background: none; border-radius: 7px; }
 .logo-name { font-weight: 700; font-size: 1rem; letter-spacing: -0.02em; line-height: 1; }
@@ -780,13 +840,15 @@ body.pv-open { overflow: hidden; }
 
 /* the editable document — mirrors pdf_builder's CSS (A4, 30/20/20/20 mm, TNR 14 / 1.5) */
 .dv-pages { display: flex; flex-direction: column; align-items: center; gap: 24px; padding: 32px 32px 96px; min-width: min-content; }
+/* --fs … --sub-after come from the report's format profile (docLocale().sheet); these are ДСТУ */
 .dv-sheet {
-  --line: 24.15pt;
+  --fs: 14pt; --line: 24.15pt; --pad: 20mm 20mm 20mm 30mm; --indent: 1.25cm; --code: 12pt; --tbl: 12pt;
+  --h1-after: 0; --sub-before: 0; --sub-after: 0;
   position: relative;
   width: 210mm; min-height: 297mm; flex-shrink: 0;
-  padding: 20mm 20mm 20mm 30mm;
+  padding: var(--pad);
   background: #fff; color: #000;
-  font: 14pt/var(--line) "Times New Roman", "Liberation Serif", Times, serif;
+  font: var(--fs)/var(--line) "Times New Roman", "Liberation Serif", Times, serif;
   border-radius: 2px;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.04), 0 2px 6px rgba(0, 0, 0, 0.06), 0 16px 40px -12px rgba(0, 0, 0, 0.22);
 }
@@ -796,7 +858,7 @@ body.pv-open { overflow: hidden; }
     repeating-linear-gradient(to bottom, transparent 0, transparent calc(297mm - 1px), #d4d4d8 calc(297mm - 1px), #d4d4d8 297mm) top / 100% 297mm,
     #fff;
 }
-.dv-sheet p { margin: 0; text-indent: 1.25cm; text-align: justify; }
+.dv-sheet p { margin: 0; text-indent: var(--indent); text-align: justify; }
 .dv-title p, .dv-sign p { text-indent: 0; text-align: center; }
 .dv-sign { display: grid; grid-template-columns: 1fr 1fr; }
 .dv-sign p { text-align: left; }
@@ -812,28 +874,30 @@ body.pv-open { overflow: hidden; }
 .dv-toc-row i { flex: 1; margin-left: 4px; border-bottom: 1.5px dotted #555; transform: translateY(-5px); }
 .dv-note { margin-top: 18px !important; text-indent: 0 !important; font: 11px/1.5 var(--sans); color: #8b8b93; text-align: left !important; }
 
-.dv-h { margin: 0; font-family: inherit; font-size: 14pt; font-weight: bold; line-height: var(--line); letter-spacing: 0; color: #000; }
+.dv-h { margin: 0; font-family: inherit; font-size: var(--fs); font-weight: bold; line-height: var(--line); letter-spacing: 0; color: #000; }
 h1.dv-h { text-align: center; text-transform: uppercase; }
-h2.dv-h { text-align: left; text-indent: 1.25cm; }
+h2.dv-h { text-align: left; text-indent: var(--indent); }
+.dv-body h1.dv-h { margin-bottom: calc(var(--line) * var(--h1-after)); }
+.dv-body h2.dv-h, .dv-body h3.dv-h { margin-top: calc(var(--line) * var(--sub-before)); margin-bottom: calc(var(--line) * var(--sub-after)); }
+/* a heading right under another one: no blank lines before it; with "tight" none after the first either */
+.dv-body .dv-bare + .dv-block > .dv-h { margin-top: 0; }
+.dv-body.tight .dv-bare > .dv-h { margin-bottom: 0; }
+.tcap-indent .dv-table .dv-cap-left { text-indent: var(--indent) !important; }
+.where-flush .dv-where .dv-text > p:first-child { text-indent: 0; }
 .dv-num { user-select: none; }
 .dv-cap-left { text-indent: 0 !important; text-align: left !important; }
-.dv-code { margin: 0; font: 12pt/13.56pt "Courier New", "Liberation Mono", monospace; white-space: pre-wrap; tab-size: 4; }
+.dv-code { margin: 0; font: var(--code)/calc(var(--code) * 1.13) "Courier New", "Liberation Mono", monospace; white-space: pre-wrap; tab-size: 4; }
 .dv-fig { position: relative; margin: 0; text-align: center; }
 .dv-fig img { display: block; max-width: 127mm; max-height: 170mm; margin: 0 auto; }
 .dv-fig figcaption { text-align: center; }
 
-/* Other formatting standards (services/locale.py): Italian conventions, APA-like */
-.dv-sheet.std-it   { --line: 20.7pt; padding: 25mm; font-size: 12pt; }
-.dv-sheet.std-intl { --line: 27.6pt; padding: 25.4mm; font-size: 12pt; }
-.dv-body.std-it p, .dv-body.std-it .dv-text.is-empty::before { text-indent: 0.5cm; }
-.dv-body.std-intl p { text-indent: 1.27cm; text-align: left; }
-.std-it .dv-h, .std-intl .dv-h { font-size: 12pt; }
-.std-it h1.dv-h, .std-intl h1.dv-h, .std-it .dv-h.dv-app .dv-num, .std-intl .dv-h.dv-app .dv-num { text-transform: none; }
-.std-it h1.dv-h { text-align: left; }
-.std-it h2.dv-h, .std-it h3.dv-h, .std-intl h2.dv-h, .std-intl h3.dv-h { text-indent: 0; }
-.std-intl h3.dv-h { font-style: italic; }
-.std-it .dv-code, .std-intl .dv-code { font-size: 10pt; line-height: 11.3pt; }
-.std-it .dv-table .dv-cap-left { text-align: center !important; }
+/* Switches of the format profile (docLocale().sheet) */
+.h1-plain h1.dv-h, .h1-plain .dv-h.dv-app .dv-num { text-transform: none; }
+.h1-left h1.dv-h { text-align: left; }
+.sub-flat h2.dv-h, .sub-flat h3.dv-h { text-indent: 0; }
+.h3-italic h3.dv-h { font-style: italic; }
+.tcap-center .dv-table .dv-cap-left { text-align: center !important; }
+.dv-body.text-left p { text-align: left; }
 /* The form shows only what the document's standard uses */
 body[data-doc-std]:not([data-doc-std="dstu"]) .dstu-only,
 body[data-doc-std]:not([data-doc-ua="1"]) .ua-only { display: none !important; }
@@ -858,7 +922,7 @@ body[data-doc-std]:not([data-doc-ua="1"]) .ua-only { display: none !important; }
 .dv-sheet span[contenteditable] { display: inline-block; min-width: 2em; text-indent: 0; }
 .dv-sheet .is-empty::before { content: attr(data-ph); color: #a1a1aa; pointer-events: none; }
 .dv-sheet .dv-text, .dv-sheet .dv-code { position: relative; min-height: var(--line); }
-.dv-sheet .dv-text.is-empty::before, .dv-sheet .dv-code.is-empty::before { position: absolute; left: 1.25cm; top: 0; }
+.dv-sheet .dv-text.is-empty::before, .dv-sheet .dv-code.is-empty::before { position: absolute; left: var(--indent); top: 0; }
 .dv-sheet .dv-code.is-empty::before { left: 0; }
 
 /* per-section toolbar, shown on hover */
@@ -1041,7 +1105,6 @@ code.math-src { font: 0.85em var(--mono); color: var(--fg-2); background: var(--
 .dv-sheet .dv-gender { text-transform: none; }
 .dv-pagebreak { display: flex; align-items: center; gap: 8px; margin: 18px -30mm 18px -30mm; font: 11px var(--sans); color: #a1a1aa; }
 .dv-pagebreak::before, .dv-pagebreak::after { content: ''; flex: 1; border-top: 1px dashed #d4d4d8; }
-.is-essay .dv-h { margin-bottom: var(--line); }
 .dv-blk { position: relative; }
 .dv-blk-del {
   position: absolute; top: 2px; right: -34px; width: 26px; height: 26px;
@@ -1052,7 +1115,7 @@ code.math-src { font: 0.85em var(--mono); color: var(--fg-2); background: var(--
 .dv-blk-del:hover { color: #dc2626; border-color: #fca5a5; }
 .dv-blk-del svg.icon { width: 13px; height: 13px; }
 .dv-formula { margin: 8pt 0; }
-.is-essay .dv-formula { margin: var(--line) 0; }
+.spaced .dv-formula { margin: var(--line) 0; }
 .dv-f-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; }
 .dv-f-math { grid-column: 2; overflow-x: auto; }
 .dv-f-math .katex-display { margin: 0; }
@@ -1468,19 +1531,17 @@ body:not([data-kind="course"]) .course-only { display: none !important; }
 .ol-group { margin: 10px 8px 2px; font-size: 0.72rem; font-weight: 500; color: var(--fg-3); text-transform: uppercase; letter-spacing: 0.04em; }
 
 /* document view: course work */
-.is-course h1.dv-h { margin-bottom: calc(var(--line) * 2); }
-.is-course h2.dv-h, .is-course h3.dv-h { margin-top: var(--line); }
-h3.dv-h { text-align: left; text-indent: 1.25cm; }
+h3.dv-h { text-align: left; text-indent: var(--indent); }
 .dv-h.dv-app { display: flex; flex-direction: column; align-items: center; gap: 0; }
 .dv-h.dv-app .dv-num { text-transform: uppercase; }
 .dv-h.dv-app .dv-app-title { text-transform: none; }
 .dv-block.depth-2, .dv-block.depth-3 { position: relative; }
-.dv-grid { width: 100%; border-collapse: collapse; font-size: 12pt; line-height: 1.25; }
+.dv-grid { width: 100%; border-collapse: collapse; font-size: var(--tbl); line-height: 1.25; }
 .dv-grid th, .dv-grid td { border: 1px solid #000; padding: 2pt 5pt; vertical-align: top; text-align: left; font-weight: normal; }
 .dv-grid th { font-weight: bold; text-align: center; }
 .dv-grid td.muted { color: #a1a1aa; text-align: center; font-family: var(--sans); font-size: 11px; }
 .dv-table { margin: 6pt 0; }
-.is-essay .dv-table { margin: var(--line) 0; }
+.spaced .dv-table { margin: var(--line) 0; }
 .dv-task p { text-indent: 0 !important; }
 .dv-task .c { text-align: center !important; }
 .dv-task .b { font-weight: bold; }
@@ -1490,3 +1551,7 @@ h3.dv-h { text-align: left; text-indent: 1.25cm; }
 .dv-sign-tbl td { padding: 0 4pt; text-align: center; }
 .dv-sign-tbl td:first-child { text-align: left; white-space: nowrap; }
 .dv-sign-tbl .h td { font-size: 10pt; line-height: 12pt; }
+.fmt-ins li.skipped { grid-template-columns: 44px 1fr; }
+.fmt-ins li.skipped b { color: var(--fg-3); font-weight: 500; text-align: right; }
+.fmt-ins li.skipped.heading span { font-weight: 600; color: var(--fg); }
+.toc-check { margin: 0 0 14px; }

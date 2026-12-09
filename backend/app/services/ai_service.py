@@ -26,13 +26,14 @@ _MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 _FALLBACK_MODEL = os.getenv("GROQ_FALLBACK_MODEL", "openai/gpt-oss-20b")
 
 
-def _complete(retries: int | None = None, **kwargs):
-    """chat.completions.create on the main model, on the fallback one when the main model is rate limited."""
+def _complete(retries: int | None = None, fallback: bool = True, **kwargs):
+    """chat.completions.create on the main model, on the fallback one when the main model is rate limited
+    (unless `fallback` is off: the caller would rather wait for the main model)."""
     api = client if retries is None else client.with_options(max_retries=retries)
     try:
         return api.chat.completions.create(model=_MODEL, **kwargs)
     except RateLimitError:
-        if not _FALLBACK_MODEL or _FALLBACK_MODEL == _MODEL:
+        if not fallback or not _FALLBACK_MODEL or _FALLBACK_MODEL == _MODEL:
             raise
         logger.warning("ai_rate_limited", model=_MODEL, fallback=_FALLBACK_MODEL)
         return api.chat.completions.create(model=_FALLBACK_MODEL, **kwargs)

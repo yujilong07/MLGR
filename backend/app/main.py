@@ -19,6 +19,7 @@ from app.routes.reports import reports_router
 from app.routes.generate import generate_router
 from app.routes.upload import upload_router
 from app.routes.latex import latex_router
+from app.routes.profiles import profiles_router
 from app.limiter import limiter
 from app.security import BodySizeLimit, SecurityHeaders
 from app.database import get_session
@@ -108,6 +109,7 @@ app.include_router(reports_router, prefix="/reports", tags=["report"])
 app.include_router(generate_router, tags=["generate"])
 app.include_router(upload_router, tags=["upload"])
 app.include_router(latex_router, tags=["latex"])
+app.include_router(profiles_router, prefix="/profiles", tags=["profiles"])
 
 UPLOADS_DIR   = os.getenv("UPLOADS_DIR",   "/tmp/uploads")
 GENERATED_DIR = os.getenv("GENERATED_DIR", "/tmp/generated")
