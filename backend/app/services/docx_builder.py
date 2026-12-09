@@ -753,7 +753,8 @@ def image_height(image_path):
     return size.get('height') or int(IMAGE_WIDTH * img.px_height / img.px_width)
 
 
-def add_image(document, image_path, image_number, caption_text, spaced=False):
+def add_image(document, image_path, image_number, caption_text, spaced=False, legend=""):
+    """The figure, its explanatory data (legend) under it, then «Рисунок N – Назва» (ДСТУ 3008:2015)."""
     img_paragraph = document.add_paragraph()
     if spaced:  # essay: blank line before the figure and after its caption
         img_paragraph.paragraph_format.space_before = Pt(_line_pt())
@@ -764,6 +765,17 @@ def add_image(document, image_path, image_number, caption_text, spaced=False):
     run = img_paragraph.add_run()
     run.add_picture(image_path, **image_size(image_path))
 
+    for line in _lines(legend):
+        p = document.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.first_line_indent = Cm(0)
+        p.paragraph_format.keep_with_next = True
+        for kind, value in split_inline(line):
+            if kind == "math":
+                _append_math(p, value)
+            elif value:
+                set_font(p.add_run(bind_units(value)))
+
     caption = document.add_paragraph()
     caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
     caption.paragraph_format.first_line_indent = Cm(0)
@@ -772,6 +784,22 @@ def add_image(document, image_path, image_number, caption_text, spaced=False):
     if spaced:
         caption.paragraph_format.space_after = Pt(_line_pt())
     return caption
+
+def add_page_image(document, image_path):
+    """A page of a document inserted as an appendix: on a page of its own, as large as the text area
+    allows (the page number stays in its corner and goes on counting)."""
+    img = Image.from_file(image_path)
+    layout = _layout()
+    width_mm, height_mm = layout.text_width_mm, layout.text_height_mm - 8     # one line spare for Word
+    scale = min(width_mm / max(img.px_width, 1), height_mm / max(img.px_height, 1))
+    p = document.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.first_line_indent = Cm(0)
+    p.paragraph_format.line_spacing = 1.0
+    p.paragraph_format.page_break_before = True
+    p.add_run().add_picture(image_path, width=Mm(img.px_width * scale))
+    return p
+
 
 def apply_toc_pages(docx_path, pages):
     """Replace the estimated page numbers cached in the TOC with the ones from the
@@ -859,9 +887,13 @@ def _build_document(report, images, student_name):
         elif isinstance(block, Listing):
             add_listing(document, block.code, block.number, block.title)
             pages.code(block.code)
+        elif isinstance(block, Figure) and block.full_page:
+            add_page_image(document, block.path)
+            pages.new_page()
+            pages.add(pages.height)
         elif isinstance(block, Figure):
-            add_image(document, block.path, block.number, block.caption, spaced=spaced)
-            pages.image(image_height(block.path))
+            add_image(document, block.path, block.number, block.caption, spaced=spaced, legend=block.legend)
+            pages.image(image_height(block.path) + len(_lines(block.legend)) * 12700 * pages.line)
         elif isinstance(block, Formula):
             add_formula(document, block.latex, block.number, spaced=spaced)
             pages.add((3 if spaced else 2) * pages.line, keep_together=True)

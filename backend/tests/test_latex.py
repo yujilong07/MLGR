@@ -123,7 +123,7 @@ def test_latex_round_trip():
     assert parsed["goal"] == r.goal
     assert parsed["sections"][0]["blocks"] == r.sections[0]["blocks"]
     assert parsed["bibliography"] == ["Книга."]
-    assert parsed["figures"] == [{"image_id": 7, "section_path": "0", "position": 0, "caption": "Скрін"}]
+    assert parsed["figures"] == [{"image_id": 7, "section_path": "0", "position": 0, "caption": "Скрін", "legend": ""}]
     assert parsed["warnings"] == []
 
 

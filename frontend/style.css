@@ -561,6 +561,11 @@ img.brand-mark { display: block; background: none; border-radius: 7px; }
 .img-meta { display: flex; align-items: center; gap: 8px; padding: 8px 8px 0; }
 .img-order { flex-shrink: 0; min-width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: var(--bg-muted); border: 1px solid var(--border); font: 500 0.72rem var(--mono); color: var(--fg-2); }
 .img-cap { height: 30px; padding: 4px 8px; font-size: 0.8rem; box-shadow: none; }
+.img-legend { margin: 0 8px 6px; width: calc(100% - 16px); min-height: 30px; padding: 4px 8px; font-size: 0.78rem; box-shadow: none; resize: vertical; }
+.img-page { padding: 4px 0; }
+.doc-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.dv-legend p { text-indent: 0 !important; text-align: center !important; }
+.dv-page-img img { max-width: 100%; border: 1px solid #ddd; }
 .img-tools { display: flex; align-items: center; gap: 2px; padding: 6px 6px 6px; }
 .img-tools-gap { flex: 1; }
 .img-tools .pv-icon-btn:disabled { opacity: 0.3; cursor: default; }

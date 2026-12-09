@@ -84,7 +84,8 @@ def check_quota(session: Session, report_id: int, user_id: int):
         raise HTTPException(status_code=409, detail="Закінчилося місце для зображень — видаліть непотрібні")
 
 
-def save_image(session: Session, report_id: int, raw: bytes, section_path: str, caption: str) -> ReportImage:
+def save_image(session: Session, report_id: int, raw: bytes, section_path: str, caption: str,
+               full_page: bool = False) -> ReportImage:
     data, ext = prepare_image(raw)
     position = session.exec(
         select(func.max(ReportImage.position))
@@ -96,6 +97,7 @@ def save_image(session: Session, report_id: int, raw: bytes, section_path: str, 
         caption=caption,
         section_path=section_path,
         position=(position + 1) if position is not None else 0,
+        full_page=full_page,
     )
     session.add(image)
     session.flush()  # assigns image.id
@@ -155,3 +157,41 @@ def delete_image(session: Session, image: ReportImage, commit: bool = True):
 
 def ordered(images):
     return sorted(images, key=lambda i: (i.position or 0, i.id or 0))
+
+
+# ── a PDF document inserted as an appendix (ДСТУ 3008:2015, the методичка 14.9) ──────────────
+MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
+MAX_DOCUMENT_PAGES = int(os.getenv("MAX_DOCUMENT_PAGES", "40"))
+PAGE_WIDTH_PX = 1650          # an A4 page at 200 dpi: the text stays sharp in print
+
+
+def pdf_pages(raw: bytes) -> list[bytes]:
+    """The pages of a PDF as PNG images, in order. pdfium (the PDF engine of Chrome) draws them."""
+    if len(raw) > MAX_DOCUMENT_BYTES:
+        raise HTTPException(status_code=413, detail="Документ завеликий (максимум 20 МБ)")
+    try:
+        import pypdfium2 as pdfium
+    except ImportError:                              # pragma: no cover — installed with requirements.txt
+        raise HTTPException(status_code=503, detail="Вставлення PDF на цьому сервері недоступне")
+    try:
+        document = pdfium.PdfDocument(raw)
+    except pdfium.PdfiumError:
+        raise HTTPException(status_code=400, detail="Файл не є PDF, пошкоджений або захищений паролем")
+    try:
+        if len(document) == 0:
+            raise HTTPException(status_code=400, detail="У документі немає сторінок")
+        if len(document) > MAX_DOCUMENT_PAGES:
+            raise HTTPException(status_code=413, detail=f"У документі {len(document)} сторінок — можна до {MAX_DOCUMENT_PAGES}")
+        pages = []
+        for page in document:
+            width, height = page.get_size()
+            scale = PAGE_WIDTH_PX / max(width, 1)
+            scale = min(scale, (MAX_PIXELS / 2 / max(width * height, 1)) ** 0.5)    # a very long page
+            image = page.render(scale=scale).to_pil().convert("RGB")
+            out = io.BytesIO()
+            image.save(out, "PNG", optimize=True)
+            pages.append(out.getvalue())
+            page.close()
+        return pages
+    finally:
+        document.close()

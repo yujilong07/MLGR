@@ -19,7 +19,7 @@ from app.services.content import (
     MAX_DEPTH, abbreviation_rows, bind_units, children, extra_indents, formula_numbered, item_blocks, main_and_appendices, split_inline, table_header_rows, table_rows,
 )
 from app.services import locale as doc_locale
-from app.services.report_outline import doc_style, is_essay, is_where_line, section_conclusions
+from app.services.report_outline import doc_style, is_essay, is_where_line, section_conclusions, text_lines
 from app.services.course_pages import (
     abstract_counts_line, abstract_keywords, abstract_paragraphs, is_thesis, wants_toc,
 )
@@ -77,9 +77,15 @@ def _blocks_to_latex(item, figures, where_flush=False) -> list[str]:
             out.append(_table_to_latex(block))
         previous = kind
     for img in figures:
+        if getattr(img, "full_page", False):        # a page of a document in an appendix
+            out.append(f"\\mlgrpage{{{_image_name(img)}}}")
+            continue
+        legend = "".join(f"  \\mlgrlegend{{{inline_to_latex(line)}}}\n"
+                         for line in text_lines(getattr(img, "legend", "") or ""))
         out.append(
             "\\begin{figure}[h]\n  \\centering\n"
             f"  \\includegraphics[width=0.8\\textwidth]{{{_image_name(img)}}}\n"
+            + legend +
             f"  \\caption{{{inline_to_latex(img.caption or '')}}}\n\\end{{figure}}"
         )
     return out
@@ -413,10 +419,14 @@ class _Parser:
         if cap_pos != -1:
             caption_src, _ = _braced_arg(body, cap_pos + len("\\caption"))
             caption = self.text_to_plain(caption_src)
+        legend, pos = [], 0
+        while (at := body.find("\\mlgrlegend", pos)) != -1:
+            line, pos = _braced_arg(body, at + len("\\mlgrlegend"))
+            legend.append(self.text_to_plain(line))
         for name in names:
-            self.place_image(name, caption)
+            self.place_image(name, caption, "\n".join(l for l in legend if l))
 
-    def place_image(self, name, caption):
+    def place_image(self, name, caption, legend=None):
         m = re.search(r"img-(\d+)", name)
         if not m or int(m.group(1)) not in self.image_ids:
             self.warn(f"Зображення «{name}» не знайдено серед завантажених — додайте його кнопкою «Рисунок»")
@@ -427,7 +437,7 @@ class _Parser:
             return
         position = sum(1 for f in self.figures if f["section_path"] == path)
         self.figures.append({"image_id": int(m.group(1)), "section_path": path, "position": position,
-                             "caption": caption})
+                             "caption": caption, "legend": legend})
 
     def table(self, env, body):
         """table (with \\caption) around a tabular, or a bare tabular / longtable."""
@@ -481,7 +491,7 @@ class _Parser:
         r"|\\begin\{([a-zA-Z]+\*?)\}"
         r"|\\\[|\$\$"
         r"|\x00CODE(\d+)\x00"
-        r"|\\includegraphics"
+        r"|\\includegraphics|\\mlgrpage"
         r"|\\appendix\b"
     )
 
@@ -612,6 +622,10 @@ _PREAMBLE = r"""% Згенеровано MLGR. Компілювати XeLaTeX а
 \usepackage{amsmath,amssymb}
 \usepackage{graphicx}
 \graphicspath{{images/}}
+% the explanatory data of a figure: under it, above its caption
+\newcommand{\mlgrlegend}[1]{\par{\centering #1\par}}
+% a page of a document inserted as an appendix: a page of its own, as large as the text area allows
+\newcommand{\mlgrpage}[1]{\clearpage\noindent\includegraphics[width=\textwidth,height=0.97\textheight,keepaspectratio]{#1}\clearpage}
 \usepackage{listings}
 \lstset{basicstyle=\fontsize{@@codept@@}{@@codeline@@}\selectfont\ttfamily, breaklines=true, columns=fullflexible,
   keepspaces=true, showstringspaces=false, frame=none, xleftmargin=0pt}

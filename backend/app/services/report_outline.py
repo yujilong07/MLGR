@@ -123,10 +123,12 @@ class Listing:
 
 @dataclass
 class Figure:
-    number: str
+    number: str              # "" — a page of a document in an appendix
     path: str
     caption: str
     at: str = ""
+    legend: str = ""         # explanatory data: under the figure, above its caption
+    full_page: bool = False  # a page of a PDF document inserted as an appendix: a page of its own
 
 
 @dataclass
@@ -246,7 +248,11 @@ def _iter_blocks(report, images=None):
         for img in images_by_section.get(path, []):
             img_path = os.path.join(uploads_dir, img.filename)
             if os.path.exists(img_path):
-                yield body(Figure(number("figure", section_label, local), img_path, img.caption), path)
+                if getattr(img, "full_page", False):        # not a figure: no number, no caption
+                    yield body(Figure("", img_path, "", full_page=True), path)
+                else:
+                    yield body(Figure(number("figure", section_label, local), img_path, img.caption,
+                                      legend=(getattr(img, "legend", "") or "").strip()), path)
 
     def walk(item, path, label, depth, local, section_label):
         """Content of item, then its sub-items (1.1, 1.1.1)."""
@@ -315,7 +321,7 @@ def work_counts(report, images=None) -> dict:
     sources and appendices."""
     counts = {"figures": 0, "tables": 0, "sources": 0}
     for block in iter_report_blocks(report, images):
-        if isinstance(block, Figure):
+        if isinstance(block, Figure) and not block.full_page:
             counts["figures"] += 1
         elif isinstance(block, Table):
             counts["tables"] += 1

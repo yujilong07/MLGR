@@ -129,6 +129,9 @@ table.sign .h td { font-size: 10pt; line-height: 12pt; vertical-align: top; }
 .figure { break-inside: avoid; text-align: center; }
 .figure img { display: block; margin: 0 auto; }
 .figure p { text-indent: 0; text-align: center; }
+/* a page of a document inserted as an appendix: a page of its own, inside the text area */
+.page-image { break-before: page; break-after: page; height: @@texth@@mm; display: flex; align-items: flex-start; justify-content: center; }
+.page-image img { max-width: 100%; max-height: 100%; object-fit: contain; }
 """
 
 
@@ -290,6 +293,7 @@ def _css(style):
         "tablecapindent": layout.indent_cm if layout.table_caption_align == "indent" else 0,
         # the title page fills the page exactly, so "push" puts the last line at the bottom
         "titleh": f"{layout.text_height_mm - 0.5:.1f}",
+        "texth": f"{layout.text_height_mm - 1:.1f}",
     }
     css = CSS
     for key, value in values.items():
@@ -330,10 +334,13 @@ def _build_html(report, images, pages=0):
                 f'<p class="listing-caption">{escape(loc.caption("listing", block.number, block.title))}</p>'
                 f'<pre>{escape(block.code.replace(chr(13), "").rstrip())}</pre>'
             )
+        elif isinstance(block, Figure) and block.full_page:
+            body.append(f'<div class="page-image"><img src="{Path(block.path).as_uri()}" alt=""></div>')
         elif isinstance(block, Figure):
+            legend = ''.join(f'<p class="legend">{_inline_html(line)}</p>' for line in text_lines(block.legend))
             body.append(
                 f'<div class="figure"><img src="{Path(block.path).as_uri()}" style="{_figure_style(block.path)}" alt="">'
-                f'<p>{escape(loc.caption("figure", block.number, block.caption))}</p></div>'
+                f'{legend}<p>{escape(loc.caption("figure", block.number, block.caption))}</p></div>'
             )
         elif isinstance(block, Formula):
             body.append(f'<div class="formula"><span class="f">{_math_svg(block.latex, inline=False)}</span>'

@@ -175,8 +175,11 @@ class _Checker:
                     for cell in row:
                         for line in text_lines(cell):
                             yield block.at, line, "table"
-            elif isinstance(block, Figure) and (block.caption or "").strip():
-                yield block.at, block.caption.strip(), "caption"
+            elif isinstance(block, Figure) and not block.full_page:
+                for line in text_lines(block.legend):
+                    yield block.at, line, "caption"
+                if (block.caption or "").strip():
+                    yield block.at, block.caption.strip(), "caption"
         if self.kind == "thesis":
             for line in text_lines(report_meta(self.report).get("abstract")):
                 yield "abstract", line, "abstract"
@@ -285,8 +288,9 @@ class _Checker:
     # ── captions ──
     def captions(self):
         for block in self.blocks:
-            caption = (block.caption or "").strip() if isinstance(block, Figure) else ""
-            if isinstance(block, Figure) and (not caption or _PLACEHOLDER_CAPTION.match(caption)):
+            figure = isinstance(block, Figure) and not block.full_page
+            caption = (block.caption or "").strip() if figure else ""
+            if figure and (not caption or _PLACEHOLDER_CAPTION.match(caption)):
                 self.add("captions", f"Рисунок {block.number} без назви — допишіть її під рисунком.", block.at)
             elif isinstance(block, Table) and not block.caption:
                 self.add("captions", f"Таблиця {block.number} без назви — допишіть її над таблицею.", block.at)
@@ -308,7 +312,7 @@ class _Checker:
             for m in re.finditer(rf"\(({_NUM})\)", plain):          # «з (1.2) випливає»
                 cited["formula"].add(m.group(1))
         for block in self.blocks:
-            if isinstance(block, Figure) and block.number not in cited["figure"]:
+            if isinstance(block, Figure) and block.number and block.number not in cited["figure"]:
                 self.add("figure_refs", f"На рисунок {block.number} немає посилання в тексті.", block.at)
             elif isinstance(block, Table) and block.number not in cited["table"]:
                 self.add("table_refs", f"На таблицю {block.number} немає посилання в тексті.", block.at)
@@ -363,7 +367,7 @@ class _Checker:
                 break
 
     def run(self) -> list[Finding]:
-        self.structure_numbers = {b.number for b in self.blocks if isinstance(b, (Figure, Table, Formula))}
+        self.structure_numbers = {b.number for b in self.blocks if isinstance(b, (Figure, Table, Formula)) and b.number}
         self.structure_numbers |= {h.text.split(" ", 1)[0] for h in self.blocks if isinstance(h, Heading)}
         text = list(self.lines())
         self.headings()

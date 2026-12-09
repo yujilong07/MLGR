@@ -2184,6 +2184,14 @@ function itemBodyHtml(path, item, ctx) {
             ${ICONS.image} Перетягніть зображення або натисніть, щоб вибрати
           </div>
           <input type="file" id="fu-${id}" accept="image/*" multiple style="display:none" data-file-input="${path}">
+          ${!String(path).includes('.') && sections[Number(path)]?.appendix ? `
+          <div class="doc-row">
+            <button type="button" class="btn btn-ghost btn-sm" data-doc-upload="${path}"
+                    title="Документ із самостійним значенням: його сторінки підуть після аркуша «ДОДАТОК» і продовжать нумерацію">
+              ${ICONS.file} Вставити PDF-документ</button>
+            <span class="text-sm text-muted">Сторінки документа стануть окремими сторінками додатка, з номерами</span>
+            <input type="file" id="fd-${id}" accept="application/pdf,.pdf" style="display:none" data-doc-input="${path}">
+          </div>` : ''}
           <div class="img-grid" id="imgs-${id}"></div>
         </div>`;
 }
@@ -2720,6 +2728,8 @@ function onStructureEvent(e) {
   switch (e.type) {
     case 'click': {
       if (zone) return triggerUpload(zone.dataset.upload);
+      const doc = t.closest('[data-doc-upload]');
+      if (doc) return document.getElementById(`fd-${doc.dataset.docUpload.replaceAll('.', '-')}`)?.click();
       const child = t.closest('[data-add-child]');
       if (child) return addChild(child.dataset.addChild);
       const rm = t.closest('[data-remove-item]');
@@ -2732,6 +2742,7 @@ function onStructureEvent(e) {
       return;
     case 'change':
       if (t.matches('[data-file-input]')) handleFileInput(t, t.dataset.fileInput);
+      if (t.matches('[data-doc-input]')) uploadDocument(t, t.dataset.docInput);
       return;
     case 'dragover':
       if (zone) { e.preventDefault(); zone.classList.add('drag'); }
@@ -2751,6 +2762,33 @@ async function handleDrop(e, i) {
   e.preventDefault();
   const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('image/'));
   await uploadFiles(files, i);
+}
+
+// A PDF document as an appendix (methodology 14.9): the server turns its pages into full-page images
+async function uploadDocument(input, sectionPath) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  if (!reportId) { toast('Спершу збережіть звіт — тоді можна додавати документи', 'err'); return; }
+  if (!(await saveReport({ quiet: true }))) return;     // the server checks that the section is an appendix
+  const btn = document.querySelector(`[data-doc-upload="${sectionPath}"]`);
+  setLoading(btn, true);
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('report_id', reportId);
+    fd.append('section_path', sectionPath);
+    const res = await fetch(`${API_URL}/upload/document`, {
+      method: 'POST', headers: { Authorization: `Bearer ${auth.token()}` }, body: fd,
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Upload failed');
+    const created = await res.json();
+    reportImages.push(...created.map(img => ({ available: true, ...img })));
+    renderImageGrid(String(sectionPath));
+    refreshLive();
+    toast(`Додано сторінок: ${created.length}`);
+  } catch (ex) { toast(`${file.name}: ${ex.message}`, 'err'); }
+  finally { setLoading(btn, false); }
 }
 
 async function handleFileInput(input, i) {
@@ -2802,8 +2840,11 @@ function renderImageGrid(path) {
         : `<button class="img-view" data-imgact="view" title="Переглянути"><img src="${API_URL}${img.url}" alt="" loading="lazy"><span class="img-zoom">${ICONS.expand}</span></button>`}
       <div class="img-meta">
         <span class="img-order">${k + 1}</span>
-        <input class="img-cap" value="${esc(img.caption)}" placeholder="Підпис рисунка" data-imgact="caption">
+        ${img.full_page
+          ? '<span class="img-page text-sm text-muted">Сторінка документа — окрема сторінка, без підпису</span>'
+          : `<input class="img-cap" value="${esc(img.caption)}" placeholder="Підпис рисунка" data-imgact="caption">`}
       </div>
+      ${img.full_page ? '' : `<textarea class="img-legend" rows="1" placeholder="Пояснення під рисунком (необов’язково): 1 – корпус; 2 – кришка" data-imgact="legend">${esc(img.legend || '')}</textarea>`}
       <div class="img-tools">
         <button class="pv-icon-btn" data-imgact="left" title="Раніше" ${k === 0 ? 'disabled' : ''}>${ICONS.left}</button>
         <button class="pv-icon-btn" data-imgact="right" title="Пізніше" ${k === list.length - 1 ? 'disabled' : ''}>${ICONS.right}</button>
@@ -2853,6 +2894,16 @@ function onImageCardEvent(e) {
   const imgId = Number(card.dataset.imgId);
   const img = reportImages.find(i => i.id === imgId);
   const act = el.dataset.imgact;
+  if (e.type === 'input' && act === 'legend') {
+    img.legend = el.value;
+    autoGrow(el);
+    clearTimeout(captionTimers[`l${imgId}`]);
+    captionTimers[`l${imgId}`] = setTimeout(() =>
+      req('PATCH', `/reports/${reportId}/images/${imgId}`, { legend: img.legend })
+        .catch(ex => toast('Пояснення не збережено: ' + ex.message, 'err')), 700);
+    refreshLive();
+    return;
+  }
   if (e.type === 'input' && act === 'caption') {
     img.caption = el.value;
     clearTimeout(captionTimers[imgId]);
@@ -3768,7 +3819,7 @@ function abstractSheetHtml(doc, images, loc, editAttr, textBlock) {
   const sections = doc.sections || [];
   const items = list => list.flatMap(s => [s, ...items(s.subsections || [])]);
   const tables = items(sections).reduce((n, s) => n + (s.blocks || []).filter(b => b.type === 'table' && (b.rows || []).some(r => r.some(c => String(c || '').trim()))).length, 0);
-  const figures = (images || []).filter(i => i.available !== false).length;
+  const figures = (images || []).filter(i => i.available !== false && !i.full_page).length;
   const sources = (doc.bibliography || []).filter(r => String(r || '').trim()).length;
   const appendices = sections.filter(s => s.appendix).length;
   const pages = '<span class="dv-pages" title="Кількість сторінок MLGR порахує в документі (вкладка PDF)">N</span>';
@@ -3877,10 +3928,20 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
 
     const figs = imagesIn(images, path);
     figs.forEach((img, k) => {
+      if (img.full_page) {          // a page of a document in an appendix: a page of its own, no caption
+        html += `${pagebreak || '<div class="dv-pagebreak" aria-hidden="true"><span>нова сторінка</span></div>'}
+          <figure class="dv-fig dv-page-img" data-img="${img.id}">
+          ${img.available === false ? '<div class="dv-fig-lost">Файл втрачено на сервері — видаліть сторінку і вставте документ ще раз</div>'
+            : `<img src="${API_URL}${img.url}" alt="" ${editable ? `data-act="viewimg" data-img="${img.id}" title="Переглянути"` : ''}>`}
+          ${editable ? `<div class="dv-fig-tools"><button data-act="delimg" data-img="${img.id}" title="Видалити сторінку">${ICONS.trash}</button></div>` : ''}
+          </figure>`;
+        return;
+      }
       html += `<figure class="dv-fig" data-img="${img.id}">
           ${img.available === false
             ? `<div class="dv-fig-lost">Файл рисунка втрачено на сервері — видаліть його і завантажте ще раз</div>`
             : `<img src="${API_URL}${img.url}" alt="" ${editable ? `data-act="viewimg" data-img="${img.id}" title="Переглянути"` : ''}>`}
+          ${(img.legend || '').trim() ? `<div class="dv-legend">${docLines(img.legend).map(l => `<p>${inlineHtml(l)}</p>`).join('')}</div>` : ''}
           <figcaption>${esc(T.figure)} ${no('figure')}${esc(sep)}<span ${editAttr(`img|${img.id}`, 'підпис рисунка')}>${esc(img.caption)}</span></figcaption>
           ${editable ? `<div class="dv-fig-tools">
             <button data-act="imgup" data-img="${img.id}" title="Раніше" ${k === 0 ? 'disabled' : ''}>${ICONS.up}</button>
