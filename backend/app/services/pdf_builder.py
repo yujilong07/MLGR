@@ -16,12 +16,13 @@ import re
 from app.services.content import split_inline
 from app.services.math_render import FormulaError, latex_to_svg
 from app.services.course_pages import (
-    calendar_rows, course_words, report_meta_value, supervisors, task_fields, task_heading_lines, wants_task_sheet,
+    abstract_counts_line, abstract_keywords, abstract_paragraphs, calendar_rows, course_words, is_thesis,
+    report_meta_value, supervisors, task_fields, task_heading_lines, task_sheet_as_one_page, wants_task_sheet,
     wants_toc,
 )
 from app.services.report_outline import (
     Figure, Formula, Heading, Listing, References, Table, Text,
-    doc_style, is_where_line, iter_report_blocks, text_lines,
+    doc_style, is_where_line, iter_report_blocks, text_lines, work_counts,
 )
 from app.services.templates import resolve_title_page
 
@@ -73,7 +74,12 @@ pre {
 
 /* essay / course work: title page, task, plan and ЗМІСТ are counted but carry no page number */
 @page front { @@@pagebox@@ { content: none; } }
-.from-body .title, .from-body .toc, .from-body .task, .from-body .plan { page: front; }
+.from-body .title, .from-body .toc, .from-body .task, .from-body .plan, .from-body .abstract { page: front; }
+/* a thesis: the task and the calendar plan on its back are one sheet, numbered as one page */
+@page sheet-back { counter-increment: page 0; @@@pagebox@@ { content: none; } }
+.task-one .plan { page: sheet-back; }
+.abstract { break-after: page; }
+.abstract .abstract-title { margin: 0 0 @@line@@pt; font-weight: bold; text-align: @@h1align@@; text-indent: 0; }
 .title { display: flex; flex-direction: column; height: @@titleh@@mm; }
 .title .push { flex: 1; }
 .field { display: flex; text-indent: 0; text-align: left; }
@@ -223,6 +229,23 @@ def _task_pages(report):
     return task + plan
 
 
+# the id of the end of the document: its page is the number of pages (anchors "_Toc…" are collected)
+END_ANCHOR = "_TocEnd"
+
+
+def _abstract(report, counts: dict, pages: int) -> str:
+    """РЕФЕРАТ of a thesis: the counts line, the key words, the text."""
+    loc = doc_locale.current()
+    title = loc.text["abstract"]
+    keywords = abstract_keywords(report)
+    return ('<section class="abstract">'
+            f'<p class="abstract-title">{escape(title.upper() if loc.layout.h1_upper else title)}</p>'
+            f'<p>{escape(abstract_counts_line(report, {**counts, "pages": pages}))}</p>'
+            + (f'<p>{escape(keywords)}</p>' if keywords else '')
+            + ''.join(f'<p>{_inline_html(line)}</p>' for line in abstract_paragraphs(report))
+            + '</section>')
+
+
 def _table_html(block):
     head = block.rows[:block.header]
     rest = block.rows[block.header:]
@@ -267,12 +290,13 @@ def _css(style):
     return css
 
 
-def build_report_html(report, images=None, student_name=""):
+def build_report_html(report, images=None, student_name="", pages=0):
+    """pages: the number of pages the РЕФЕРАТ of a thesis gives (build_report_pdf finds it)."""
     with doc_locale.build_scope(report):
-        return _build_html(report, images)
+        return _build_html(report, images, pages)
 
 
-def _build_html(report, images):
+def _build_html(report, images, pages=0):
     style = doc_style(report)
     loc = style.locale
     toc, body = [], []
@@ -314,15 +338,18 @@ def _build_html(report, images):
 
     css = _css(style)
     contents = loc.text["contents"]
-    classes = " ".join(c for c, on in (("from-body", style.numbers_from_body), ("spaced", style.spaced_blocks), (style.kind, True)) if on)
+    classes = " ".join(c for c, on in (("from-body", style.numbers_from_body), ("spaced", style.spaced_blocks),
+                                       ("task-one", task_sheet_as_one_page(report)), (style.kind, True)) if on)
     return (
         f'<!DOCTYPE html><html lang="{loc.language}"><head><meta charset="utf-8"><style>{css}</style></head>'
         f'<body class="{classes}">'
         + _title_page(report)
         + (_task_pages(report) if wants_task_sheet(report) else '')
+        + (_abstract(report, work_counts(report, images), pages) if is_thesis(report) else '')
         + (f'<section class="toc"><p class="toc-title">{escape(contents.upper() if loc.layout.h1_upper else contents)}</p>'
            + ''.join(toc) + '</section>' if wants_toc(report) else '')
         + ''.join(body)
+        + (f'<span id="{END_ANCHOR}"></span>' if is_thesis(report) else '')
         + '</body></html>'
     )
 
@@ -332,14 +359,22 @@ def build_report_pdf(report, images=None, student_name="", out_dir=None):
     from weasyprint import HTML  # imported lazily: needs Pango from the system
 
     uploads_dir = os.path.realpath(os.getenv("UPLOADS_DIR", "/app/uploads"))
-    html = build_report_html(report, images, student_name)
-    document = HTML(string=html, url_fetcher=_uploads_only_fetcher(uploads_dir)).render()
+    fetcher = _uploads_only_fetcher(uploads_dir)
+    # the task sheet of a thesis is numbered as one page: from the calendar plan on, one less
+    back = 3 if task_sheet_as_one_page(report) else None
 
-    pages = {}
-    for number, page in enumerate(document.pages, start=1):
-        for anchor in page.anchors:
-            if anchor.startswith('_Toc'):
-                pages.setdefault(anchor, number)
+    def render(total):
+        document = HTML(string=build_report_html(report, images, student_name, total), url_fetcher=fetcher).render()
+        pages = {}
+        for number, page in enumerate(document.pages, start=1):
+            for anchor in page.anchors:
+                if anchor.startswith('_Toc'):
+                    pages.setdefault(anchor, number - 1 if back and number >= back else number)
+        return document, pages
+
+    document, pages = render(0)
+    if is_thesis(report):          # the РЕФЕРАТ counts the pages: once more with their number
+        document, pages = render(pages.get(END_ANCHOR, 0))
 
     output_dir = out_dir or os.getenv("GENERATED_DIR", "/app/generated")
     os.makedirs(output_dir, exist_ok=True)

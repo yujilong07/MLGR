@@ -24,7 +24,7 @@ import re
 from datetime import datetime
 
 from app.services import locale as doc_locale
-from app.services.course_pages import course_words, report_meta_value, supervisors
+from app.services.course_pages import course_words, degree_line, report_meta_value, supervisors
 
 MINISTRY_UA = "Міністерство освіти і науки України"
 MINISTRY = {"uk": MINISTRY_UA, "en": "Ministry of Education and Science of Ukraine",
@@ -116,6 +116,39 @@ TEMPLATES = {
             {"t": "blank", "n": 1},
             {"t": "field", "label": "Студент", "value": "{group}   {student}", "hint": "(група, підпис, дата, прізвище, ініціали)",
              "repeat": "students", "repeat_label": True},
+            {"t": "push"},
+            {"t": "line", "text": "{city_year}"},
+        ],
+    },
+    "university_thesis": {
+        "name": "Університет — кваліфікаційна (дипломна) робота",
+        "level": "university", "kind": "thesis", "words": _UNI_WORDS,
+        "title_page": [
+            {"t": "line", "text": "{ministry}", "optional": True},
+            {"t": "line", "text": "{institution}"},
+            {"t": "blank", "n": 1},
+            {"t": "field", "label": "Факультет", "value": "{faculty}", "optional": True},
+            {"t": "field", "label": "Кафедра", "value": "{department}", "optional": True},
+            {"t": "blank", "n": 2},
+            {"t": "line", "text": "{course_title}", "bold": True},
+            {"t": "line", "text": "Пояснювальна записка"},
+            {"t": "line", "text": "{degree_line}"},
+            {"t": "field", "label": "", "value": "{doc_code}", "hint": "(позначення документа в разі необхідності)",
+             "optional": True},
+            {"t": "blank", "n": 1},
+            {"t": "field", "label": "", "value": "{title}", "hint": "{topic_hint}"},
+            {"t": "blank", "n": 2},
+            {"t": "field", "label": "{did}", "value": "{group}   {student}",
+             "hint": "(група, підпис, прізвище, ініціали)", "repeat": "students"},
+            {"t": "field", "label": "Спеціальність", "value": "{specialty}", "optional": True},
+            {"t": "field", "label": "Освітня програма", "value": "{program}", "optional": True},
+            {"t": "field", "label": "Керівник", "value": "{supervisor}", "hint": "(підпис, посада, прізвище, ініціали)",
+             "repeat": "teachers", "repeat_label": True},
+            {"t": "field", "label": "Нормоконтроль", "value": "{norm_control}", "hint": "(підпис, посада, прізвище, ініціали)",
+             "optional": True},
+            {"t": "blank", "n": 1},
+            {"t": "line", "text": "Допускається до захисту", "align": "left"},
+            {"t": "field", "label": "Зав. кафедри", "value": "{head}", "hint": "(підпис, прізвище, ініціали)"},
             {"t": "push"},
             {"t": "line", "text": "{city_year}"},
         ],
@@ -263,6 +296,37 @@ def _dstu_en():
                 {"t": "push"},
                 {"t": "line", "text": "{city_comma_year}"},
             ]},
+        "university_thesis": {**uni, "name": "University — bachelor’s / master’s thesis (DSTU, English)",
+            "kind": "thesis",
+            "title_page": [
+                {"t": "line", "text": "{ministry}", "optional": True},
+                {"t": "line", "text": "{institution}"},
+                {"t": "blank", "n": 1},
+                {"t": "field", "label": "Faculty", "value": "{faculty}", "optional": True},
+                {"t": "field", "label": "Department", "value": "{department}", "optional": True},
+                {"t": "blank", "n": 2},
+                {"t": "line", "text": "{course_title}", "bold": True},
+                {"t": "line", "text": "Explanatory note"},
+                {"t": "line", "text": "{degree_line}"},
+                {"t": "field", "label": "", "value": "{doc_code}", "hint": "(document code, if required)",
+                 "optional": True},
+                {"t": "blank", "n": 1},
+                {"t": "field", "label": "", "value": "{title}", "hint": "{topic_hint}"},
+                {"t": "blank", "n": 2},
+                {"t": "field", "label": "{did}", "value": "{group}   {student}",
+                 "hint": "(group, signature, surname, initials)", "repeat": "students"},
+                {"t": "field", "label": "Speciality", "value": "{specialty}", "optional": True},
+                {"t": "field", "label": "Programme", "value": "{program}", "optional": True},
+                {"t": "field", "label": "Supervisor", "value": "{supervisor}",
+                 "hint": "(signature, position, surname, initials)", "repeat": "teachers", "repeat_label": True},
+                {"t": "field", "label": "Standards check", "value": "{norm_control}",
+                 "hint": "(signature, position, surname, initials)", "optional": True},
+                {"t": "blank", "n": 1},
+                {"t": "line", "text": "Admitted to the defence", "align": "left"},
+                {"t": "field", "label": "Head of department", "value": "{head}", "hint": "(signature, surname, initials)"},
+                {"t": "push"},
+                {"t": "line", "text": "{city_comma_year}"},
+            ]},
         "school_lab": {**school, "name": "School — laboratory work (DSTU, English)", "kind": "lab",
             "title_page": [
                 {"t": "line", "text": "{ministry}", "optional": True},
@@ -306,14 +370,14 @@ def _frontespizio(lang):
     school_year = "Anno scolastico {academic_year}" if italian else "School year {academic_year}"
     words = _IT_WORDS if italian else _EN_UNI_WORDS
 
-    def uni(kind, label):
+    def uni(kind, label, course=course):
         return {"name": f"Frontespizio — {kind}", "level": "university", "kind": kind, "words": words,
                 "title_page": [
                     {"t": "line", "text": "{institution}", "size": 16, "bold": True},
                     {"t": "line", "text": "{faculty}", "optional": True},
                     {"t": "line", "text": "{department}", "optional": True},
                     {"t": "blank", "n": 4},
-                    {"t": "line", "text": course},
+                    {"t": "line", "text": course, "optional": True},
                     {"t": "blank", "n": 2},
                     {"t": "line", "text": label, "bold": True},
                     {"t": "line", "text": "{title}", "size": 16, "bold": True},
@@ -347,6 +411,7 @@ def _frontespizio(lang):
         "university_lab": uni("lab", labels["lab"]),
         "university_essay": uni("essay", labels["essay"]),
         "university_course": uni("course", "{course_title}"),
+        "university_thesis": uni("thesis", "{course_title}", "{degree_line}"),
         "school_lab": school("lab", labels["school_lab"]),
         "school_essay": school("essay", labels["school_essay"]),
     }
@@ -378,6 +443,7 @@ def _apa(lang):
         "university_lab": page("university", "lab", kinds["lab"]),
         "university_essay": page("university", "essay", kinds["essay"]),
         "university_course": page("university", "course", "{course_label}"),
+        "university_thesis": page("university", "thesis", "{course_label}"),
         "school_lab": page("school", "lab", kinds["lab"]),
         "school_essay": page("school", "essay", kinds["essay"]),
     }
@@ -547,6 +613,12 @@ def _variables(report, template) -> dict:
         course_label=words["title"].capitalize(),      # APA: "Course project", not capitals
         topic_hint=words["topic_hint"],
         doc_code=report_meta_value(report, "doc_code"),
+        # a thesis
+        degree_line=degree_line(report),
+        specialty=report_meta_value(report, "specialty"),
+        program=report_meta_value(report, "program"),
+        norm_control=report_meta_value(report, "norm_control"),
+        head=report_meta_value(report, "head"),
     )
     for word, forms in template["words"].items():
         if forms["of"] == "student":

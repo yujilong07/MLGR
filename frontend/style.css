@@ -1485,7 +1485,13 @@ html.still .lp-aurora i { opacity: 0.35; }
 ───────────────────────────────────────────── */
 body[data-kind="course"] .lab-only,
 body[data-kind="course"] .not-course,
-body:not([data-kind="course"]) .course-only { display: none !important; }
+body[data-kind="thesis"] .lab-only,
+body[data-kind="thesis"] .not-course,
+body[data-kind="thesis"] .not-thesis,
+body:not([data-kind="thesis"]) .thesis-only,
+body:not([data-kind="course"]):not([data-kind="thesis"]) .course-only { display: none !important; }
+#thesis-box { margin-bottom: 14px; }
+#thesis-box .form-row.solo { grid-template-columns: 1fr; }
 
 .form-row.three { grid-template-columns: 2fr 1fr 1fr; }
 .check { display: inline-flex; align-items: center; gap: 8px; font-size: 0.84rem; color: var(--fg-2); cursor: pointer; }

@@ -196,7 +196,7 @@ function docLocale(doc = {}) {
   const P = own || L?.presets?.[std] || null;
   const T = L?.text?.[lang] || DOC_UK;
   const Y = P?.layout || L?.layouts?.[std] || DSTU_LAYOUT;
-  const rules = kind => P?.kinds?.[kind] || P?.kinds?.lab || {};
+  const rules = kind => P?.kinds?.[kind] || (kind === 'thesis' && P?.kinds?.course) || P?.kinds?.lab || {};
   return {
     lang, std, T, Y, rules, ua: lang === 'uk' && std === 'dstu',
     up: text => (Y.h1_upper ? String(text).toUpperCase() : String(text)),
@@ -231,6 +231,7 @@ function toEditableSections(raw) {
     const out = { title: s.title || '', blocks: blocks.length ? blocks : [newTextBlock()] };
     if (depth < 3) out.subsections = (s.subsections || []).map(c => item(c, depth + 1));
     if (depth === 1 && s.appendix) out.appendix = true;
+    if (depth === 1 && s.conclusions) out.conclusions = s.conclusions;
     return out;
   };
   return (raw || []).map(s => item(s, 1));
@@ -247,6 +248,7 @@ function sectionsPayload(list) {
     title: s.title, blocks: blocks(s),
     ...(depth < 3 ? { subsections: (s.subsections || []).map(c => item(c, depth + 1)) } : {}),
     ...(depth === 1 && s.appendix ? { appendix: true } : {}),
+    ...(depth === 1 && !s.appendix && (s.conclusions || '').trim() ? { conclusions: s.conclusions } : {}),
   });
   return list.map(s => item(s, 1));
 }
@@ -437,7 +439,7 @@ function titlePageHtml(doc, editAttr, editable) {
     `<span class="dv-names dv-text" ${editAttr('doc|student_name', 'Прізвище І. Б. (кожен з нового рядка)', 'paras')}>${mathParas(doc.student_name)}</span>`;
   const teachersBlock = () =>
     `<span class="dv-names dv-text" ${editAttr('doc|teacher', 'посада Прізвище І. Б. (кожен з нового рядка)', 'paras')}>${mathParas(doc.teacher)}</span>`;
-  const cw = courseWords(doc.meta, loc.lang);
+  const cw = courseWords(doc.meta, loc.lang, doc.kind);
   const dept = (doc.department || '').trim();
   const fac = (doc.faculty || '').trim();
   const computed = {
@@ -446,6 +448,9 @@ function titlePageHtml(doc, editAttr, editable) {
     academic_year: academicYear(doc.work_date), date_line: (doc.work_date || '').trim() || year,
     department_of: !dept || /^(department|dept)/i.test(dept) ? dept : `Department of ${dept}`,
     faculty_of: !fac || /^faculty/i.test(fac) ? fac : `Faculty of ${fac}`,
+    // a thesis
+    degree_line: degreeLine(doc.meta, loc.lang), specialty: doc.meta?.specialty || '', program: doc.meta?.program || '',
+    norm_control: doc.meta?.norm_control || '', head: doc.meta?.head || '',
   };
   const city = editable || doc.city ? field('city') : '';
 
@@ -921,7 +926,7 @@ function renderGrid(query = '') {
       <div class="rc-icon">${ICONS.file}</div>
       <div class="rc-title">${esc(r.title || 'Без назви')}</div>
       <div class="rc-meta">
-        ${r.kind === 'essay' ? '<span class="badge badge-kind">Реферат</span>' : r.kind === 'course' ? '<span class="badge badge-kind">Курсова</span>' : ''}
+        ${r.kind === 'essay' ? '<span class="badge badge-kind">Реферат</span>' : r.kind === 'course' ? '<span class="badge badge-kind">Курсова</span>' : r.kind === 'thesis' ? '<span class="badge badge-kind">Дипломна</span>' : ''}
         <span class="badge">${esc(r.discipline || 'Без дисципліни')}</span>
         ${r.group   ? `<span>${esc(r.group)}</span>` : ''}
         ${r.teacher ? `<span class="dot-sep">${esc(r.teacher)}</span>` : ''}
@@ -1049,6 +1054,7 @@ const genders    = { student: 'm', teacher: 'f' };
 // LaTeX mode: the source is kept as typed; the server parses it into the same structure
 const tex = { source: '', warnings: [], timer: null, saveTimer: null, dirty: false };
 
+const COURSE_LIKE = ['course', 'thesis'];
 const KIND_TEXT = {
   lab:   { heading: 'Звіт', title: 'Назва роботи', titlePh: 'Лабораторна робота №1. Дослідження алгоритмів сортування',
            hint: 'Титулка, зміст і нумерація складуться автоматично' },
@@ -1056,6 +1062,8 @@ const KIND_TEXT = {
            hint: 'ДСТУ 3008:2015: кожен розділ з нової сторінки, нумерація в межах розділу' },
   course: { heading: 'Курсова', title: 'Тема курсової', titlePh: 'Аналіз навантаженості плоских важільних механізмів',
             hint: 'Титулка, завдання й календарний план, 3 рівні заголовків, таблиці, додатки' },
+  thesis: { heading: 'Дипломна', title: 'Тема кваліфікаційної роботи', titlePh: 'Оптимізація доставки замовлень в онлайн-рітейлі',
+            hint: 'Кваліфікаційна робота: титулка, завдання, реферат з підрахунком, висновки до розділів' },
 };
 
 async function initEditor() {
@@ -1528,6 +1536,7 @@ async function openFormatEditor(opts = {}) {
   const draft = JSON.parse(JSON.stringify(base));
   const before = { id: reportProfileId, format: reportFormat, standard: reportStandard };
   let kind = KIND_TEXT[reportKind] ? reportKind : 'lab';
+  if (!draft.kinds.thesis && draft.kinds.course) draft.kinds.thesis = { ...draft.kinds.course };
 
   const input = (path, label, type, opt, value) => {
     const id = `fmt-${path.replace(/\./g, '-')}`;
@@ -1685,7 +1694,7 @@ function setLevel(level, { quiet = false } = {}) {
   document.querySelectorAll('[data-uni][data-school]').forEach(el => { if (!el.matches('button')) el.textContent = school ? el.dataset.school : el.dataset.uni; });
   document.querySelectorAll('[data-uni-ph]').forEach(el => { el.placeholder = school ? el.dataset.schoolPh : el.dataset.uniPh; });
   // there are no course works at school
-  if (!quiet) { setKind(school && reportKind === 'course' ? 'essay' : reportKind); }
+  if (!quiet) { setKind(school && COURSE_LIKE.includes(reportKind) ? 'essay' : reportKind); }
 }
 
 async function rememberProfile() {
@@ -1712,24 +1721,26 @@ function setKind(kind) {
     b.classList.toggle('on', b.dataset.kind === kind);
     b.setAttribute('aria-checked', b.dataset.kind === kind);
   });
-  document.getElementById('editor-heading').textContent = reportId ? `${t.heading}: редагування` : `Новий ${t.heading.toLowerCase()}`;
+  document.getElementById('editor-heading').textContent = reportId ? `${t.heading}: редагування`
+    : ({ course: 'Нова курсова', thesis: 'Нова дипломна' }[kind] || `Новий ${t.heading.toLowerCase()}`);
   document.getElementById('lbl-title').textContent = t.title;
   document.getElementById('f-title').placeholder = t.titlePh;
   document.getElementById('kind-hint').textContent = t.hint;
   document.getElementById('refs-badge').textContent = kind === 'lab' ? 'необов’язково' : 'обов’язковий за методичкою';
   document.querySelectorAll('.seg[data-gender="teacher"] [data-g]').forEach(b => {
-    b.textContent = reportLevel === 'school' ? b.dataset.school : b.dataset[kind === 'course' ? 'essay' : kind];
+    b.textContent = reportLevel === 'school' ? b.dataset.school : b.dataset[kind === 'lab' ? 'lab' : 'essay'];
   });
-  // Course work: several supervisors, each "посада Прізвище І. Б." on its own line
+  // Course work, thesis: several supervisors, each "посада Прізвище І. Б." on its own line
+  const courseLike = COURSE_LIKE.includes(kind);
   const teacherLabel = document.querySelector('label[for="f-teacher"]');
-  if (teacherLabel) teacherLabel.innerHTML = kind === 'course'
+  if (teacherLabel) teacherLabel.innerHTML = courseLike
     ? 'Керівники <span class="text-muted">— кожен з нового рядка: посада і ПІБ</span>'
     : esc(reportLevel === 'school' ? teacherLabel.dataset.school : teacherLabel.dataset.uni);
   const teacher = document.getElementById('f-teacher');
-  if (teacher) teacher.placeholder = kind === 'course' ? 'проф. Табакова І. С.' : 'Іваненко І. І.';
+  if (teacher) teacher.placeholder = courseLike ? 'проф. Табакова І. С.' : 'Іваненко І. І.';
   const date = document.getElementById('f-date');
   if (kind !== 'lab' && reportLevel === 'university' && date && !date.value) date.value = new Date().toLocaleDateString(DATE_LOCALE[reportLanguage]);
-  if (kind === 'course') fillCourseCard();
+  if (courseLike) fillCourseCard();
   if (editorMode === 'latex' && tex.source) parseTexSoon();
   renderSections();
   document.querySelectorAll('.main textarea').forEach(autoGrow);
@@ -2190,6 +2201,9 @@ function itemHtml(path, item, depth, label, ctx) {
         ${itemBodyHtml(path, item, ctx)}
         ${kids}
         ${addKid}
+        ${depth === 1 && !item.appendix && reportKind === 'thesis' ? `
+        <div class="form-group sec-concl"><label for="concl-${id}">Висновки до розділу ${label} <span class="text-muted">— у кінці розділу і в змісті</span></label>
+          <textarea id="concl-${id}" rows="2" data-concl-path="${path}" placeholder="Що з’ясовано в розділі і що з цього випливає для наступного">${esc(item.conclusions || '')}</textarea></div>` : ''}
       </div>
     </div>`;
 }
@@ -2396,14 +2410,15 @@ function allItems(list = sections, depth = 1) {
 function updateReadiness() {
   const val = id => document.getElementById(id)?.value.trim();
   const essayLike = reportKind !== 'lab';
-  const course = reportKind === 'course';
+  const course = COURSE_LIKE.includes(reportKind);
+  const thesis = reportKind === 'thesis';
   const school = reportLevel === 'school';
   const texTarget = id => editorMode === 'latex' ? 'tex-src' : id;
   const meta = courseMeta;
   const checks = [
     ['Навчальний заклад', () => val('f-institution'), 'f-institution'],
     [essayLike ? 'Тема' : 'Назва роботи', () => val('f-title'), 'f-title'],
-    [school ? 'Предмет' : 'Дисципліна', () => val('f-discipline'), 'f-discipline'],
+    ...(thesis ? [] : [[school ? 'Предмет' : 'Дисципліна', () => val('f-discipline'), 'f-discipline']]),
     [school ? 'Клас' : 'Група', () => val('f-group'), 'f-group'],
     [school ? 'Учень' : 'Студент', () => val('f-student'), 'f-student'],
     [school ? 'Вчитель' : course ? 'Керівник' : 'Викладач', () => val('f-teacher'), 'f-teacher'],
@@ -2411,6 +2426,10 @@ function updateReadiness() {
       ...(school ? [] : [['Факультет і кафедра', () => val('f-faculty') && val('f-department'), 'f-faculty']]),
       ['Вступ', () => val('f-intro'), texTarget('f-intro')],
     ] : [['Мета', () => val('f-goal'), texTarget('f-goal')]]),
+    ...(thesis ? [
+      ['Завідувач кафедри', () => (meta.head || '').trim(), 'm-head'],
+      ['Реферат і ключові слова', () => (meta.abstract || '').trim() && (meta.keywords || '').trim(), 'm-abstract'],
+    ] : []),
     ...(course && meta.task_sheet ? [
       ['Завдання: спеціальність, курс, семестр', () => meta.specialty && meta.year_of_study && meta.semester, 'm-specialty'],
       ['Завдання: терміни', () => meta.deadline && meta.issue_date, 'm-deadline'],
@@ -2441,7 +2460,9 @@ function updateReadiness() {
 /* ═════════ course work: task sheet and calendar plan (report.meta) ═════════ */
 let courseMeta = {};
 const COURSE_FIELDS = ['doc_code', 'specialty', 'year_of_study', 'semester', 'student_full_dative',
-                       'deadline', 'issue_date', 'input_data', 'contents', 'graphics', 'abbreviations'];
+                       'deadline', 'issue_date', 'input_data', 'contents', 'graphics', 'abbreviations',
+                       // a thesis
+                       'program', 'head', 'norm_control', 'keywords', 'abstract'];
 const DEFAULT_CALENDAR = [
   'Отримання завдання, вибір і узгодження теми', 'Аналіз предметної області та джерел',
   'Основна частина: розробка, розрахунки, дослідження', 'Оформлення пояснювальної записки', 'Захист на комісії',
@@ -2457,6 +2478,15 @@ function fillCourseCard() {
   document.getElementById('task-fields')?.classList.toggle('hidden', !courseMeta.task_sheet);
   document.querySelectorAll('#course-type-seg [data-ct]').forEach(b =>
     b.classList.toggle('on', b.dataset.ct === (courseMeta.course_type || 'project')));
+  const thesis = reportKind === 'thesis';
+  document.querySelectorAll('#degree-seg [data-degree]').forEach(b =>
+    b.classList.toggle('on', b.dataset.degree === (courseMeta.degree === 'master' ? 'master' : 'bachelor')));
+  const title = document.getElementById('course-card-title');
+  if (title) title.textContent = thesis ? 'Кваліфікаційна: титулка, завдання і реферат' : 'Курсова: завдання і план';
+  // the speciality is on the title page of a thesis: there it is asked for with or without the task sheet
+  const spec = document.getElementById('specialty-group');
+  const home = thesis ? document.getElementById('thesis-box') : document.getElementById('task-row');
+  if (spec && home && spec.parentElement !== home) home.prepend(spec);
   renderCalendar();
 }
 
@@ -2506,6 +2536,8 @@ function bindCourseCard() {
   card.addEventListener('click', e => {
     const ct = e.target.closest('[data-ct]')?.dataset.ct;
     if (ct) { courseMeta.course_type = ct; fillCourseCard(); refreshLive(); return; }
+    const degree = e.target.closest('[data-degree]')?.dataset.degree;
+    if (degree) { courseMeta.degree = degree; fillCourseCard(); refreshLive(); return; }
     const add = e.target.closest('[data-caladd]')?.dataset.caladd;
     if (add) {
       courseMeta.calendar = courseMeta.calendar || [];
@@ -2547,6 +2579,7 @@ function onStructureEvent(e) {
     }
     case 'input':
       if (t.matches('[data-title-path]')) setBlockTitle(t.dataset.titlePath, t.value);
+      if (t.matches('[data-concl-path]')) { blockAt(t.dataset.conclPath).conclusions = t.value; autoGrow(t); refreshLive(); }
       return;
     case 'change':
       if (t.matches('[data-file-input]')) handleFileInput(t, t.dataset.fileInput);
@@ -2834,7 +2867,7 @@ function applyParsed(r) {
     const el = document.getElementById(id);
     if (el && document.activeElement !== el) { el.value = value || ''; autoGrow(el); }
   };
-  if (reportKind === 'essay') set('f-intro', r.introduction); else set('f-goal', r.goal);
+  if (reportKind !== 'lab') set('f-intro', r.introduction); else set('f-goal', r.goal);
   set('ai-output', r.conclusion);
   set('f-refs', (r.bibliography || []).join('\n'));
   // figure placement as in the source (saved on the server by saveTex)
@@ -3456,7 +3489,24 @@ const COURSE_TITLES = {
   en: { work: ['COURSE PAPER', '(title of the paper)'], project: ['COURSE PROJECT', '(title of the project)'] },
   it: { work: ['ELABORATO DEL CORSO', '(titolo dell’elaborato)'], project: ['PROGETTO DEL CORSO', '(titolo del progetto)'] },
 };
-const courseWords = (meta, lang = 'uk') => {
+const THESIS_TITLES = {
+  en: { bachelor: 'BACHELOR’S THESIS', master: 'MASTER’S THESIS' },
+  it: { bachelor: 'TESI DI LAUREA', master: 'TESI DI LAUREA MAGISTRALE' },
+};
+const degreeOf = meta => meta?.degree === 'master' ? 'master' : 'bachelor';
+// Mirror of backend course_pages.degree_line
+const degreeLine = (meta, lang = 'uk') => lang === 'uk'
+  ? `рівень вищої освіти: ${degreeOf(meta) === 'master' ? 'другий (магістерський)' : 'перший (бакалаврський)'}`
+  : lang === 'it' ? (degreeOf(meta) === 'master' ? 'Laurea magistrale' : 'Laurea triennale')
+  : `Degree: ${degreeOf(meta) === 'master' ? 'Master' : 'Bachelor'}`;
+const courseWords = (meta, lang = 'uk', kind = 'course') => {
+  if (kind === 'thesis') {
+    if (THESIS_TITLES[lang]) {
+      const title = THESIS_TITLES[lang][degreeOf(meta)];
+      return { title, task_title: title, genitive: '', noun: '', finished: '', topic_hint: lang === 'it' ? '(titolo della tesi)' : '(title of the thesis)' };
+    }
+    return { title: 'КВАЛІФІКАЦІЙНА РОБОТА', task_title: 'НА КВАЛІФІКАЦІЙНУ РОБОТУ', genitive: 'кваліфікаційної роботи', noun: 'роботи', finished: 'закінченої роботи', topic_hint: '(тема роботи)' };
+  }
   const type = meta?.course_type === 'work' ? 'work' : 'project';
   if (COURSE_TITLES[lang]) {
     const [title, topic_hint] = COURSE_TITLES[lang][type];
@@ -3483,7 +3533,7 @@ function calendarRows(meta) {
 /* ЗАВДАННЯ and КАЛЕНДАРНИЙ ПЛАН of a course work (read-only here; edited in the form) */
 function taskSheetsHtml(doc) {
   const m = doc.meta || {};
-  const w = courseWords(m);
+  const w = courseWords(m, 'uk', doc.kind);
   const v = x => esc(String(x || ''));
   const line = (label, value) => `<div class="dv-field"><span class="lbl">${esc(label)}</span><span class="u">${v(value)}</span></div>`;
   const long = (label, value) => `<p class="dv-long">${esc(label)} <u>&nbsp;${v(value)}&nbsp;</u></p>`;
@@ -3518,12 +3568,47 @@ function taskSheetsHtml(doc) {
         <table class="dv-sign-tbl">${sign}</table>
       </section>`;
 }
-const editable_note = () => '<p class="dv-note">Завдання й календарний план заповнюються у формі редактора (картка «Курсова: завдання і план»).</p>';
+const editable_note = () => '<p class="dv-note">Завдання й календарний план заповнюються у формі редактора (картка «Курсова: завдання і план» чи «Кваліфікаційна: титулка, завдання і реферат»).</p>';
+
+// Ukrainian plural: 1 джерело, 2 джерела, 5 джерел (backend course_pages._plural_uk)
+const pluralUk = (n, one, few, many) => n % 10 === 1 && n % 100 !== 11 ? one
+  : (n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? few : many);
+
+/* РЕФЕРАТ of a thesis: the counts line (the pages are known in the PDF), key words, text */
+function abstractSheetHtml(doc, images, loc, editAttr, textBlock) {
+  const { T, up } = loc;
+  const sections = doc.sections || [];
+  const items = list => list.flatMap(s => [s, ...items(s.subsections || [])]);
+  const tables = items(sections).reduce((n, s) => n + (s.blocks || []).filter(b => b.type === 'table' && (b.rows || []).some(r => r.some(c => String(c || '').trim()))).length, 0);
+  const figures = (images || []).filter(i => i.available !== false).length;
+  const sources = (doc.bibliography || []).filter(r => String(r || '').trim()).length;
+  const appendices = sections.filter(s => s.appendix).length;
+  const pages = '<span class="dv-pages" title="Кількість сторінок MLGR порахує в документі (вкладка PDF)">N</span>';
+  const parts = loc.lang === 'uk'
+    ? [`${pages} с.`, tables && `${tables} табл.`, figures && `${figures} рис.`,
+       sources && `${sources} ${pluralUk(sources, 'джерело', 'джерела', 'джерел')}`,
+       appendices && `${appendices} ${pluralUk(appendices, 'додаток', 'додатки', 'додатків')}`]
+    : loc.lang === 'it'
+    ? [`${pages} pp.`, tables && `${tables} ${tables === 1 ? 'tabella' : 'tabelle'}`, figures && `${figures} ${figures === 1 ? 'figura' : 'figure'}`,
+       sources && `${sources} ${sources === 1 ? 'fonte' : 'fonti'}`, appendices && `${appendices} ${appendices === 1 ? 'appendice' : 'appendici'}`]
+    : [`${pages} p.`, tables && `${tables} table${tables === 1 ? '' : 's'}`, figures && `${figures} figure${figures === 1 ? '' : 's'}`,
+       sources && `${sources} reference${sources === 1 ? '' : 's'}`, appendices && `${appendices} appendi${appendices === 1 ? 'x' : 'ces'}`];
+  const head = loc.lang === 'uk' ? 'Кваліфікаційна робота' : loc.lang === 'it' ? 'Tesi' : 'Thesis';
+  const meta = doc.meta || {};
+  return `
+      <section class="dv-sheet dv-abstract" id="dv-abstract">
+        <p class="c b">${esc(up(T.abstract || 'Реферат'))}</p>
+        <p>${head}: ${parts.filter(Boolean).join(', ').replace(/\.$/, '')}.</p>
+        <p class="dv-keywords" ${editAttr('meta|keywords', 'Ключові слова через кому')}>${esc(String(meta.keywords || '').toUpperCase())}</p>
+        ${textBlock('meta|abstract', 'Об’єкт, мета, методи дослідження, отримані результати', meta.abstract)}
+      </section>`;
+}
 
 function buildDocSheets(doc, images, { editable = false } = {}) {
   const kind = doc.kind || 'lab';
   const essayLike = kind !== 'lab';
-  const course = kind === 'course';
+  const course = COURSE_LIKE.includes(kind);
+  const thesis = kind === 'thesis';
   const meta = doc.meta || {};
   const loc = docLocale(doc);
   const { T, up } = loc;
@@ -3620,10 +3705,19 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
     return html;
   };
 
+  // «Висновки до розділу N» of a thesis chapter: at its end and in ЗМІСТ (report_outline.py)
+  const conclusionsHtml = (s, i) => {
+    const text = (s.conclusions || '').trim();
+    if (!thesis || s.appendix || (!text && !editable)) return '';
+    const title = `${T.section_conclusions || 'Висновки до розділу'} ${labels[i]}`;
+    if (text) toc.push([title, 2]);
+    return `<div class="dv-block depth-2 dv-concl"><h2 class="dv-h">${esc(title)}</h2>
+        ${textBlock(`concl|${i}`, 'Висновки до розділу — що з’ясовано і що з цього випливає', s.conclusions)}</div>`;
+  };
   const sectionHtml = (s, i) => {
     const local = (rules.local_numbering ?? essayLike) || s.appendix;
     const ctx = { sec: labels[i], local, c: { listing: 0, figure: 0, table: 0, formula: 0 } };
-    return itemHtml(s, String(i), 1, labels[i], ctx);
+    return itemHtml(s, String(i), 1, labels[i], ctx) + conclusionsHtml(s, i);
   };
 
   const refs = doc.bibliography || [];
@@ -3646,6 +3740,7 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
 
   return titlePage
     + (course && meta.task_sheet && loc.ua ? taskSheetsHtml(doc) : '')
+    + (thesis ? abstractSheetHtml(doc, images, loc, editAttr, textBlock) : '')
     + (meta.no_toc ? '' : `
       <section class="dv-sheet dv-toc ${sheet.cls}" style="${sheet.style}" lang="${loc.lang}">
         <p class="dv-toc-title">${esc(up(T.contents))}</p>
@@ -3914,6 +4009,7 @@ async function openPreview(id, title, opts = {}) {
     if (k === 'doc') return a === 'bibliography' ? doc.bibliography.join('\n') : doc[a];
     if (k === 'img') return images.find(i => i.id === Number(a))?.caption ?? '';
     if (k === 'sec') return itemAt(a)?.title;
+    if (k === 'concl') return doc.sections[+a]?.conclusions || '';
     const blk = itemAt(a)?.blocks[+b];
     return blk ? blk[blockValueField(blk)] : '';
   };
@@ -3924,6 +4020,7 @@ async function openPreview(id, title, opts = {}) {
     if (k === 'doc') { doc[a] = a === 'bibliography' ? docLines(value) : value; return; }
     if (k === 'img') { const img = images.find(i => i.id === Number(a)); if (img) { img.caption = value; dirtyCaptions.add(img.id); } return; }
     if (k === 'sec') { itemAt(a).title = value; return; }
+    if (k === 'concl') { doc.sections[+a].conclusions = value; return; }
     const blk = itemAt(a).blocks[+b];
     blk[blockValueField(blk)] = value;
   };
@@ -3971,10 +4068,11 @@ async function openPreview(id, title, opts = {}) {
     nav.innerHTML = `<p class="pvo-head">Зміст</p>`
       + item('Титульна сторінка', '.dv-title')
       + (pages.querySelector('#dv-task') ? item('Завдання', '#dv-task') + item('Календарний план', '#dv-plan') : '')
+      + (pages.querySelector('#dv-abstract') ? item('Реферат (анотація)', '#dv-abstract') : '')
       + item(doc.kind === 'lab' ? 'Мета роботи' : 'Вступ', '.dv-body')
       + sectionItems(false)
       + item('Висновки', '#dv-conclusion')
-      + (pages.querySelector('#dv-refs') ? item(doc.kind === 'course' ? 'Перелік джерел' : 'Перелік посилань', '#dv-refs') : '')
+      + (pages.querySelector('#dv-refs') ? item(COURSE_LIKE.includes(doc.kind) ? 'Перелік джерел' : 'Перелік посилань', '#dv-refs') : '')
       + sectionItems(true)
       + (editable ? `<button class="btn btn-secondary btn-sm pvo-add" data-act="section">${ICONS.plus} Розділ</button>` : '');
     nav.querySelectorAll('.pvo-item').forEach(b => b.onclick = () =>
