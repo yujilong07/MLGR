@@ -16,7 +16,7 @@ import re
 import zipfile
 
 from app.services.content import (
-    abbreviation_rows, bind_units, children, extra_indents, formula_numbered, item_blocks, main_and_appendices, split_inline, table_header_rows, table_rows,
+    MAX_DEPTH, abbreviation_rows, bind_units, children, extra_indents, formula_numbered, item_blocks, main_and_appendices, split_inline, table_header_rows, table_rows,
 )
 from app.services import locale as doc_locale
 from app.services.report_outline import doc_style, is_essay, is_where_line, section_conclusions
@@ -102,10 +102,10 @@ def _table_to_latex(block) -> str:
 
 
 def _item_to_latex(item, path, depth, by_path, where_flush=False) -> list[str]:
-    cmd = {1: "section", 2: "subsection", 3: "subsubsection"}[depth]
+    cmd = {1: "section", 2: "subsection", 3: "subsubsection", 4: "paragraph"}[depth]
     out = [f"\\{cmd}{{{inline_to_latex((item.get('title') or '').strip())}}}"]
     out += _blocks_to_latex(item, by_path.get(path, []), where_flush)
-    if depth < 3:
+    if depth < MAX_DEPTH:
         for k, sub in enumerate(children(item)):
             out += _item_to_latex(sub, f"{path}.{k}", depth + 1, by_path, where_flush)
     return out
@@ -194,6 +194,7 @@ _NOISE = re.compile(
 )
 _CHAPTER_CONCLUSIONS = re.compile(r"(висновки до розділу|conclusions to chapter|conclusioni del capitolo)\s*\d*\.?$",
                                   re.I)
+_HEADING_CMD = {2: "\\subsection", 3: "\\subsubsection", 4: "\\paragraph"}
 _FORMAT_CMDS = ("textbf", "textit", "emph", "underline", "texttt", "textrm", "textsc", "textsf", "mbox", "text")
 
 
@@ -385,22 +386,18 @@ class _Parser:
                 section["appendix"] = True
             self.sections.append(section)
             self.target = "section"
-        elif level in (2, 3):
+        else:            # \subsection 2, \subsubsection 3, \paragraph 4 (a підпункт, 1.1.1.1)
             if not self.sections or self.target != "section":
                 self.warn("Підрозділ до першого \\section — створено розділ без назви")
                 self.sections.append({"title": "", "blocks": [], "subsections": []})
                 self.target = "section"
             parent = self.sections[-1]
-            if level == 3:
+            for depth in range(2, level):
                 if not parent["subsections"]:
-                    self.warn("\\subsubsection без \\subsection — створено підрозділ без назви")
+                    self.warn(f"{_HEADING_CMD[level]} без {_HEADING_CMD[depth]} — створено рівень без назви")
                     parent["subsections"].append({"title": "", "blocks": [], "subsections": []})
                 parent = parent["subsections"][-1]
             parent["subsections"].append({"title": title, "blocks": [], "subsections": []})
-        else:
-            # \paragraph: the document has three heading levels
-            self.warn("\\paragraph стає звичайним абзацом")
-            self.add_block({"type": "text", "text": title})
 
     @staticmethod
     def formula(latex, numbered):
@@ -523,7 +520,7 @@ class _Parser:
             pos = m.end()
 
             if m.group(1):  # heading
-                level = {"section": 1, "subsection": 2}.get(m.group(1), 3)
+                level = {"section": 1, "subsection": 2, "subsubsection": 3}.get(m.group(1), 4)
                 title, pos = _braced_arg(source, pos)
                 self.heading(level, bool(m.group(2)), title)
             elif m.group(3):  # environment
@@ -633,6 +630,11 @@ _PREAMBLE = r"""% Згенеровано MLGR. Компілювати XeLaTeX а
 \titlespacing*{\subsection}{0pt}{0pt}{@@heading_after@@}
 \titleformat{\subsubsection}{\normalfont\bfseries@@h3shape@@}{@@subindent@@\thesubsubsection}{0.5em}{}
 \titlespacing*{\subsubsection}{0pt}{0pt}{0pt}
+% a підпункт (1.1.1.1): numbered, not in the contents
+\setcounter{secnumdepth}{4}
+\setcounter{tocdepth}{3}
+\titleformat{\paragraph}[hang]{\normalfont\bfseries@@h3shape@@}{@@subindent@@\theparagraph}{0.5em}{}
+\titlespacing*{\paragraph}{0pt}{0pt}{0pt}
 \captionsetup[table]{name=@@table@@, justification=@@tablejust@@, singlelinecheck=false, position=top@@tableindent@@}
 % Appendices: "ДОДАТОК А" with the name on the next line, always from a new page
 % (letters of ДСТУ 3008:2015: no Ґ, Є, З, І, Ї, Й, О, Ч, Ь)

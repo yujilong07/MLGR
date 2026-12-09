@@ -174,7 +174,7 @@ class ImageUpdate(BaseModel):
     caption: Optional[str] = None
     # moves the image when sections are deleted or reordered: "0" / "0.1"
     # "u" — uploaded but not placed in any section (LaTeX mode); not in the document
-    section_path: Optional[str] = Field(default=None, pattern=r"^(\d+(\.\d+){0,2}|u)$")
+    section_path: Optional[str] = Field(default=None, pattern=r"^(\d+(\.\d+){0,3}|u)$")
     position: Optional[int] = Field(default=None, ge=0)
 
 

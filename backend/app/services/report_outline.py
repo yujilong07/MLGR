@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 from app.services import locale as doc_locale
 from app.services.content import (
-    abbreviation_rows, children, formula_numbered, item_blocks, main_and_appendices, table_header_rows, table_rows,
+    MAX_DEPTH, TOC_DEPTH, abbreviation_rows, children, formula_numbered, item_blocks, main_and_appendices, table_header_rows, table_rows,
 )
 
 
@@ -84,6 +84,7 @@ class Heading:
     subtitle: str = ""           # appendix name, on its own line under "ДОДАТОК А"
     upper: bool = True           # level-1 headings in capitals (ДСТУ)
     toc_upper: bool = True       # and in ЗМІСТ too
+    in_toc: bool = True          # a підпункт (level 4) is not in ЗМІСТ
     at: str = ""                 # where it comes from (see References below), for the text checker
 
     @property
@@ -205,7 +206,7 @@ def _iter_blocks(report, images=None):
         after = style.h1_space_after if level == 1 else style.sub_space_after
         last_was_heading = True
         return Heading(text, level, f'_Toc{headings:08d}', new_page=new_page and style.new_page_sections,
-                       space_after=after, space_before=before, subtitle=subtitle,
+                       space_after=after, space_before=before, subtitle=subtitle, in_toc=level <= TOC_DEPTH,
                        upper=style.locale.layout.h1_upper, toc_upper=style.locale.layout.toc_upper, at=at)
 
     last_was_formula = False
@@ -251,9 +252,10 @@ def _iter_blocks(report, images=None):
         """Content of item, then its sub-items (1.1, 1.1.1)."""
         title = (item.get('title') or '').strip() or f'{words["subsection"]} {label}'
         yield from content(item, title, path, section_label, local)
-        for k, sub in enumerate(children(item) if depth < 3 else []):
+        for k, sub in enumerate(children(item) if depth < MAX_DEPTH else []):
             sub_label = f"{label}.{k + 1}"
-            sub_title = (sub.get('title') or '').strip() or f'{words["subsection" if depth == 1 else "item"]} {sub_label}'
+            default = {1: "subsection", 2: "item"}.get(depth, "subitem")
+            sub_title = (sub.get('title') or '').strip() or f'{words[default]} {sub_label}'
             yield heading(f"{sub_label} {sub_title}", level=depth + 1, at=f"{path}.{k}")
             yield from walk(sub, f"{path}.{k}", sub_label, depth + 1, local, section_label)
 

@@ -899,7 +899,7 @@ body.pv-open { overflow: hidden; }
 h1.dv-h { text-align: center; text-transform: uppercase; }
 h2.dv-h { text-align: left; text-indent: var(--indent); }
 .dv-body h1.dv-h { margin-bottom: calc(var(--line) * var(--h1-after)); }
-.dv-body h2.dv-h, .dv-body h3.dv-h { margin-top: calc(var(--line) * var(--sub-before)); margin-bottom: calc(var(--line) * var(--sub-after)); }
+.dv-body h2.dv-h, .dv-body h3.dv-h, .dv-body h4.dv-h { margin-top: calc(var(--line) * var(--sub-before)); margin-bottom: calc(var(--line) * var(--sub-after)); }
 /* a heading right under another one: no blank lines before it; with "tight" none after the first either */
 .dv-body .dv-bare + .dv-block > .dv-h { margin-top: 0; }
 .dv-body.tight .dv-bare > .dv-h { margin-bottom: 0; }
@@ -918,8 +918,8 @@ h2.dv-h { text-align: left; text-indent: var(--indent); }
 /* Switches of the format profile (docLocale().sheet) */
 .h1-plain h1.dv-h, .h1-plain .dv-h.dv-app .dv-num { text-transform: none; }
 .h1-left h1.dv-h { text-align: left; }
-.sub-flat h2.dv-h, .sub-flat h3.dv-h { text-indent: 0; }
-.h3-italic h3.dv-h { font-style: italic; }
+.sub-flat h2.dv-h, .sub-flat h3.dv-h, .sub-flat h4.dv-h { text-indent: 0; }
+.h3-italic h3.dv-h, .h3-italic h4.dv-h { font-style: italic; }
 .tcap-center .dv-table .dv-cap-left { text-align: center !important; }
 .dv-body.text-left p { text-align: left; }
 /* The form shows only what the document's standard uses */
@@ -1559,16 +1559,16 @@ body:not([data-kind="course"]):not([data-kind="thesis"]) .course-only { display:
 .tbl-actions .btn { height: 28px; padding: 0 10px; }
 
 /* nested items in the form */
-.section-item.depth-3 { background: var(--bg); border-style: dashed; }
-.section-item.depth-3 .section-head { padding-left: 10px; }
+.section-item.depth-3, .section-item.depth-4 { background: var(--bg); border-style: dashed; }
+.section-item.depth-3 .section-head, .section-item.depth-4 .section-head { padding-left: 10px; }
 .ol-group { margin: 10px 8px 2px; font-size: 0.72rem; font-weight: 500; color: var(--fg-3); text-transform: uppercase; letter-spacing: 0.04em; }
 
 /* document view: course work */
-h3.dv-h { text-align: left; text-indent: var(--indent); }
+h3.dv-h, h4.dv-h { text-align: left; text-indent: var(--indent); }
 .dv-h.dv-app { display: flex; flex-direction: column; align-items: center; gap: 0; }
 .dv-h.dv-app .dv-num { text-transform: uppercase; }
 .dv-h.dv-app .dv-app-title { text-transform: none; }
-.dv-block.depth-2, .dv-block.depth-3 { position: relative; }
+.dv-block.depth-2, .dv-block.depth-3, .dv-block.depth-4 { position: relative; }
 .dv-grid { width: 100%; border-collapse: collapse; font-size: var(--tbl); line-height: 1.25; }
 .dv-grid th, .dv-grid td { border: 1px solid #000; padding: 2pt 5pt; vertical-align: top; text-align: left; font-weight: normal; }
 .dv-grid th { font-weight: bold; text-align: center; }

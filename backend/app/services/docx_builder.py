@@ -178,7 +178,7 @@ def create_base_doc(style=None):
     normal.element.get_or_add_rPr().append(lang)
 
     # Default heading styles are blue Calibri Light — make them plain black TNR
-    for level in (1, 2, 3):
+    for level in (1, 2, 3, 4):
         style = document.styles[f'Heading {level}']
         _set_font_name(style, 'Times New Roman')
         style.font.size = Pt(layout.font_pt)
@@ -581,7 +581,7 @@ def add_heading(document, text, level=1, bookmark=None, new_page=False, space_af
         run = paragraph.add_run(text)
 
     set_font(run, bold=True)
-    if level == 3 and layout.h3_italic:
+    if level >= 3 and layout.h3_italic:
         run.italic = True
 
     if bookmark:
@@ -834,7 +834,7 @@ def _build_document(report, images, student_name):
     blocks = list(iter_report_blocks(report, images))
     pages = PageEstimator(start_page=front_pages + 1)
     if toc:
-        toc_lines = 2 + sum(1 for b in blocks if isinstance(b, Heading))
+        toc_lines = 2 + sum(1 for b in blocks if isinstance(b, Heading) and b.in_toc)
         pages.page += math.ceil(toc_lines * pages.line / pages.height)
     toc_headings = []
 
@@ -847,7 +847,8 @@ def _build_document(report, images, student_name):
             pages.heading()
             if block.space_after:
                 pages.add(pages.line * block.space_after)
-            toc_headings.append((block.toc_text, block.level, block.bookmark, pages.page))
+            if block.in_toc:
+                toc_headings.append((block.toc_text, block.level, block.bookmark, pages.page))
             add_heading(document, block.text, level=block.level, bookmark=block.bookmark,
                         new_page=block.new_page, space_after=block.space_after,
                         space_before=block.space_before, subtitle=block.subtitle, upper=block.upper)

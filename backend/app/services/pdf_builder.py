@@ -59,10 +59,10 @@ p { margin: 0; text-indent: @@indent@@cm; text-align: @@justify@@; orphans: 2; w
 .toc a.l3 { padding-left: 1cm; }
 .toc a::after { content: leader('.') target-counter(attr(href), page); }
 
-h1, h2, h3 { margin: 0; font-size: @@font@@pt; font-weight: bold; break-after: avoid; }
+h1, h2, h3, h4 { margin: 0; font-size: @@font@@pt; font-weight: bold; break-after: avoid; }
 h1 { text-align: @@h1align@@; }
-h2, h3 { text-align: left; text-indent: @@subindent@@cm; }
-h3 { font-style: @@h3style@@; }
+h2, h3, h4 { text-align: left; text-indent: @@subindent@@cm; }
+h3, h4 { font-style: @@h3style@@; }
 
 .listing-caption { text-indent: 0; text-align: left; break-after: avoid; }
 pre {
@@ -313,7 +313,8 @@ def _build_html(report, images, pages=0):
             cls_attr = ' class="new-page"' if block.new_page else ''
             line = loc.layout.line_pt
             spacing = f'margin-top:{line * block.space_before:.2f}pt;margin-bottom:{line * block.space_after:.2f}pt'
-            toc.append(f'<a class="l{block.level}" href="#{block.bookmark}">{escape(block.toc_text)}</a>')
+            if block.in_toc:
+                toc.append(f'<a class="l{block.level}" href="#{block.bookmark}">{escape(block.toc_text)}</a>')
             text = escape(block.display_text)
             if block.subtitle:
                 text += f'<br>{escape(block.subtitle)}'

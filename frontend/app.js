@@ -179,7 +179,7 @@ const DOC_UK = {
   goal: 'Мета роботи', introduction: 'Вступ', conclusions: 'Висновки', contents: 'Зміст',
   references: 'Перелік посилань', references_course: 'Перелік джерел посилання',
   abbreviations: 'Скорочення та умовні познаки', appendix: 'Додаток', figure: 'Рисунок', table: 'Таблиця',
-  listing: 'Лістинг', section: 'Розділ', subsection: 'Підрозділ', item: 'Пункт', untitled: 'Без назви',
+  listing: 'Лістинг', section: 'Розділ', subsection: 'Підрозділ', item: 'Пункт', subitem: 'Підпункт', untitled: 'Без назви',
   appendix_letters: APPENDIX_LETTERS,
 };
 const DSTU_LAYOUT = { font_pt: 14, caption_sep: ' – ', h1_upper: true, reference_format: '{n}. {text}' };
@@ -223,13 +223,15 @@ function docLocale(doc = {}) {
 }
 const newItem = withSubs => ({ title: '', blocks: [newTextBlock()], ...(withSubs ? { subsections: [] } : {}) });
 
-// Sections nest three levels deep (1, 1.1, 1.1.1); appendix: true marks ДОДАТОК А, Б, ...
+// Sections nest four levels deep (1, 1.1, 1.1.1, 1.1.1.1 — розділ, підрозділ, пункт, підпункт; the
+// last one is not in ЗМІСТ); appendix: true marks ДОДАТОК А, Б, ...
+const MAX_DEPTH = 4;
 function toEditableSections(raw) {
   const item = (s, depth) => {
     const blocks = itemBlocks(s).map(b => b.type === 'table'
       ? { ...b, rows: (b.rows || []).map(r => [...r]) } : { ...b });
     const out = { title: s.title || '', blocks: blocks.length ? blocks : [newTextBlock()] };
-    if (depth < 3) out.subsections = (s.subsections || []).map(c => item(c, depth + 1));
+    if (depth < MAX_DEPTH) out.subsections = (s.subsections || []).map(c => item(c, depth + 1));
     if (depth === 1 && s.appendix) out.appendix = true;
     if (depth === 1 && s.conclusions) out.conclusions = s.conclusions;
     return out;
@@ -246,7 +248,7 @@ function sectionsPayload(list) {
     .filter(b => !(b.type === 'text' && !b.text.trim()));
   const item = (s, depth) => ({
     title: s.title, blocks: blocks(s),
-    ...(depth < 3 ? { subsections: (s.subsections || []).map(c => item(c, depth + 1)) } : {}),
+    ...(depth < MAX_DEPTH ? { subsections: (s.subsections || []).map(c => item(c, depth + 1)) } : {}),
     ...(depth === 1 && s.appendix ? { appendix: true } : {}),
     ...(depth === 1 && !s.appendix && (s.conclusions || '').trim() ? { conclusions: s.conclusions } : {}),
   });
@@ -1899,18 +1901,19 @@ const pathMaps = {
     if (q[d - 1] > t[d - 1]) q[d - 1] -= 1;
     return q.join('.');
   },
+  // deeper parts of a path (1.0.2.3) are kept as they are
   removeSection: i => p => {
     if (p === 'u') return p;
-    const [a, b] = p.split('.').map(Number);
+    const [a, ...rest] = p.split('.').map(Number);
     if (a === i) return null;
-    return a > i ? [a - 1, b].filter(x => x !== undefined).join('.') : p;
+    return a > i ? [a - 1, ...rest].join('.') : p;
   },
   removeSubsection: (i, j) => p => {
     if (p === 'u') return p;
-    const [a, b] = p.split('.').map(Number);
+    const [a, b, ...rest] = p.split('.').map(Number);
     if (a !== i || b === undefined) return p;
     if (b === j) return null;
-    return b > j ? `${a}.${b - 1}` : p;
+    return b > j ? [a, b - 1, ...rest].join('.') : p;
   },
   swapSections: (i, k) => p => {
     if (p === 'u') return p;
@@ -2069,7 +2072,7 @@ function addChild(path) {
   const item = blockAt(path);
   const depth = String(path).split('.').length;
   item.subsections = item.subsections || [];
-  item.subsections.push(newItem(depth < 2));
+  item.subsections.push(newItem(depth + 1 < MAX_DEPTH));
   renderSections();
   focusItem(`${path}.${item.subsections.length - 1}`);
 }
@@ -2185,16 +2188,16 @@ function itemBodyHtml(path, item, ctx) {
         </div>`;
 }
 
-const CHILD_NAME = { 1: 'Підрозділ', 2: 'Пункт' };
+const CHILD_NAME = { 1: 'Підрозділ', 2: 'Пункт', 3: 'Підпункт' };
 
 function itemHtml(path, item, depth, label, ctx) {
   const id = path.replaceAll('.', '-');
   const ph = depth === 1 ? (item.appendix ? 'Назва додатка...' : 'Назва розділу...')
-    : depth === 2 ? 'Назва підрозділу...' : 'Назва пункту...';
-  const kids = depth < 3
+    : depth === 2 ? 'Назва підрозділу...' : depth === 3 ? 'Назва пункту...' : 'Назва підпункту...';
+  const kids = depth < MAX_DEPTH
     ? (item.subsections || []).map((sub, k) => itemHtml(`${path}.${k}`, sub, depth + 1, `${label}.${k + 1}`, ctx)).join('')
     : '';
-  const addKid = depth < 3
+  const addKid = depth < MAX_DEPTH
     ? `<div><button class="btn btn-ghost btn-sm" data-add-child="${path}">${ICONS.plus} ${CHILD_NAME[depth]} ${label}.${(item.subsections || []).length + 1}</button></div>`
     : '';
   return `
@@ -2417,7 +2420,7 @@ function renderOutline() {
 
 // every section / subsection / point, in document order
 function allItems(list = sections, depth = 1) {
-  return list.flatMap(s => [s, ...(depth < 3 ? allItems(s.subsections || [], depth + 1) : [])]);
+  return list.flatMap(s => [s, ...(depth < MAX_DEPTH ? allItems(s.subsections || [], depth + 1) : [])]);
 }
 
 function updateReadiness() {
@@ -3819,19 +3822,20 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
   const itemHtml = (item, path, depth, label, ctx) => {
     const isApp = depth === 1 && item.appendix;
     const tag = `h${depth}`;
-    const place = depth === 1 ? (isApp ? 'Назва додатка' : 'Назва розділу') : depth === 2 ? 'Назва підрозділу' : 'Назва пункту';
-    const title = item.title.trim() || (depth === 1 ? (isApp ? '' : `${T.section} ${label}`) : `${depth === 2 ? T.subsection : T.item} ${label}`);
+    const place = depth === 1 ? (isApp ? 'Назва додатка' : 'Назва розділу') : depth === 2 ? 'Назва підрозділу' : depth === 3 ? 'Назва пункту' : 'Назва підпункту';
+    const title = item.title.trim() || (depth === 1 ? (isApp ? '' : `${T.section} ${label}`)
+      : `${depth === 2 ? T.subsection : depth === 3 ? T.item : (T.subitem || T.item)} ${label}`);
     const no = k => ctx.local ? `${ctx.sec}.${++ctx.c[k]}` : String(++global[k]);
-    toc.push([isApp ? `${tocUp(T.appendix)} ${label} ${item.title.trim()}` : `${label} ${depth === 1 ? tocUp(title) : title}`, Math.min(depth, 3), path, label, isApp]);
+    if (depth < 4) toc.push([isApp ? `${tocUp(T.appendix)} ${label} ${item.title.trim()}` : `${label} ${depth === 1 ? tocUp(title) : title}`, depth, path, label, isApp]);
     // a heading with nothing under it before the next heading (report_outline.py: no blank lines between them)
     const bare = !item.blocks.some(b => b.type !== 'text' || (b.text || '').trim()) && !imagesIn(images, path).length
-      && depth < 3 && (item.subsections || []).length > 0;
+      && depth < MAX_DEPTH && (item.subsections || []).length > 0;
 
     let html = `
         ${depth === 1 ? pagebreak : ''}
         <div class="dv-block depth-${depth} ${bare ? 'dv-bare' : ''}" id="dv-${path.replaceAll('.', '-')}" data-path="${path}">
           ${editable ? `<div class="dv-hover">
-            ${depth < 3 ? `<button data-act="sub" data-path="${path}" title="Додати ${depth === 1 ? 'підрозділ' : 'пункт'}">${ICONS.plus} ${depth === 1 ? 'Підрозділ' : 'Пункт'}</button>` : ''}
+            ${depth < MAX_DEPTH ? `<button data-act="sub" data-path="${path}" title="Додати ${CHILD_NAME[depth].toLowerCase()}">${ICONS.plus} ${CHILD_NAME[depth]}</button>` : ''}
             <button data-act="addtext" data-path="${path}" title="Додати абзац тексту">${ICONS.text} Текст</button>
             <button data-act="addcode" data-path="${path}" title="Додати лістинг коду">${ICONS.code} Код</button>
             <button data-act="addformula" data-path="${path}" title="Додати формулу">${ICONS.sigma} Формула</button>
@@ -3886,7 +3890,7 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
         </figure>`;
     });
     html += '</div>';
-    if (depth < 3) (item.subsections || []).forEach((sub, k) => { html += itemHtml(sub, `${path}.${k}`, depth + 1, `${label}.${k + 1}`, ctx); });
+    if (depth < MAX_DEPTH) (item.subsections || []).forEach((sub, k) => { html += itemHtml(sub, `${path}.${k}`, depth + 1, `${label}.${k + 1}`, ctx); });
     return html;
   };
 
@@ -4347,7 +4351,7 @@ async function openPreview(id, title, opts = {}) {
     } else if (act === 'sub') {
       const depth = path.split('.').length;
       block.subsections = block.subsections || [];
-      block.subsections.push(newItem(depth < 2));
+      block.subsections.push(newItem(depth + 1 < MAX_DEPTH));
       touch(); render();
       focusBind(`sec|${path}.${block.subsections.length - 1}`);
     } else if (act === 'addtext' || act === 'addcode' || act === 'addformula' || act === 'addtable') {

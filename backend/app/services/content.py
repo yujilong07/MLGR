@@ -5,7 +5,7 @@
     {"type": "formula", "latex": "E = mc^2"}        "numbered": false — a formula without a number
     {"type": "table",   "caption": "...", "rows": [["Заголовок", ...], ["1", ...]], "header": 1}
 
-Sections nest three levels deep (section -> subsections -> subsections: 1, 1.1, 1.1.1).
+Sections nest four levels deep (розділ -> підрозділ -> пункт -> підпункт: 1, 1.1, 1.1.1, 1.1.1.1).
 A top-level section with "appendix": true is an appendix (ДОДАТОК А, Б, ...).
 
 Older reports store one "text" and one "code" field per section instead; item_blocks()
@@ -16,7 +16,8 @@ BLOCK_TYPES = ("text", "code", "formula", "table")
 
 # ДСТУ 3008:2015: appendices use the Ukrainian alphabet without Ґ, Є, З, І, Ї, Й, О, Ч, Ь
 APPENDIX_LETTERS = "АБВГДЕЖИКЛМНПРСТУФХЦШЩЮЯ"
-MAX_DEPTH = 3
+MAX_DEPTH = 4                 # 1.1.1.1 — a підпункт (ДСТУ 3008:2015); not in ЗМІСТ
+TOC_DEPTH = 3
 
 # $...$ — an inline formula; \$ is a literal dollar sign
 _INLINE_MATH = re.compile(r"(?<!\\)\$(.+?)(?<!\\)\$")

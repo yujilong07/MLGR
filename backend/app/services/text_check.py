@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass
 
 from app.services import locale as doc_locale
-from app.services.content import UNITS_LATIN, UNITS_UK, children, main_and_appendices, units_pattern
+from app.services.content import MAX_DEPTH, UNITS_LATIN, UNITS_UK, children, main_and_appendices, units_pattern
 from app.services.report_outline import (
     Figure, Formula, Heading, References, Table, Text, iter_report_blocks, report_meta, text_lines,
 )
@@ -264,7 +264,7 @@ class _Checker:
             title = (item.get("title") or "").strip()
             if title:
                 self.heading(title, path)
-            for k, sub in enumerate(children(item) if depth < 3 else []):
+            for k, sub in enumerate(children(item) if depth < MAX_DEPTH else []):
                 walk(sub, f"{path}.{k}", depth + 1)
         for idx, section in main + appendices:
             walk(section, str(idx), 1)

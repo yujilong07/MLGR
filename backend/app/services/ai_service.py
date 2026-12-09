@@ -4,7 +4,7 @@ import structlog
 from openai import OpenAI, RateLimitError
 from app.config import settings
 from app.services.content import (
-    APPENDIX_LETTERS, children, item_blocks, main_and_appendices, strip_inline_math, table_rows,
+    APPENDIX_LETTERS, MAX_DEPTH, children, item_blocks, main_and_appendices, strip_inline_math, table_rows,
 )
 
 _MAX_TABLE_ROWS = 25
@@ -349,7 +349,7 @@ def report_section_blocks(report) -> list[str]:
 
     def walk(item, label, path, depth):
         parts = [block(label, item, path)]
-        if depth < 3:
+        if depth < MAX_DEPTH:
             for k, sub in enumerate(children(item)):
                 parts += walk(sub, f"{label}.{k + 1}", f"{path}.{k}", depth + 1)
         return parts

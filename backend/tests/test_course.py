@@ -203,4 +203,4 @@ def test_image_in_a_level_three_item(client, auth_headers, report_id):
     r = client.patch(f"/reports/{report_id}/images/{img['id']}", headers=auth_headers, json={"section_path": "1.0.2"})
     assert r.status_code == 200 and r.json()["section_path"] == "1.0.2"
     assert client.patch(f"/reports/{report_id}/images/{img['id']}", headers=auth_headers,
-                        json={"section_path": "1.0.2.3"}).status_code == 422
+                        json={"section_path": "1.0.2.3.4"}).status_code == 422
