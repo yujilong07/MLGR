@@ -774,6 +774,8 @@ window.MLGR_DICT = [
   ["Показати речення, що не стали вказівками", "Show the sentences that are not instructions", "Mostra le frasi che non sono indicazioni"],
   ["Перегляньте, чи немає тут вимоги, яку модель пропустила. Позначені «відкладено» — рядки змісту, зразки джерел, вихідні дані: їх відклали за виглядом, не надсилаючи моделі.", "Check that no requirement the model missed is here. Those marked “set aside” are contents lines, sample references and imprint data: they were set aside by their look, without sending them to the model.", "Controlla che qui non ci sia un requisito sfuggito al modello. Quelle segnate «messa da parte» sono righe dell’indice, esempi di fonti e dati editoriali: sono state messe da parte dal loro aspetto, senza inviarle al modello."],
   ["відкладено", "set aside", "messa da parte"],
+  ["Кваліфікаційна (дипломна) робота", "Bachelor’s / master’s thesis", "Tesi di laurea"],
+  ["Бакалаврська чи магістерська: титулка, завдання (одна сторінка), реферат з підрахунком сторінок, таблиць, рисунків і джерел, висновки до розділів.", "Bachelor’s or master’s: title page, task sheet (one page), abstract with pages, tables, figures and sources counted, chapter conclusions.", "Triennale o magistrale: frontespizio, assegnazione (una pagina), abstract con il conteggio di pagine, tabelle, figure e fonti, conclusioni dei capitoli."],
   ["Петров П. П.", "Petrov P.", "Petrov P."],
   ["доц. Сидоренко С. С.", "Assoc. Prof. Sydorenko S.", "Prof. associato Sydorenko S."],
   ["— необов’язково", "— optional", "— facoltativo"],
