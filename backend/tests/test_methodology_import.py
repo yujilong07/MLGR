@@ -110,6 +110,26 @@ def test_assemble_applies_only_what_fits():
     assert [s["n"] for s in mi.skipped_sentences(SENTENCES, parts)] == [1, 2]
 
 
+def test_names_from_another_list_and_rules_of_one_sentence():
+    sentences = ["Розділи з нової сторінки.", "Номер сторінки праворуч.", "Посилання на всі таблиці.",
+                 "Шрифт 14, без переносів.", "Вступ і висновки не нумерують."]
+    data, _ = mi.assemble(sentences, [{"language": "uk", "items": [
+        _item(1, "auto", auto="new_page_sections"),             # a setting named as auto: switched on
+        _item(2, "auto", auto="page_number"),                   # a setting with a value: to be checked
+        _item(3, "planned", planned="checker_references"),      # the known name inside
+        _item(4, "setting", set={"font_pt": 14}, text="кегль 14"),
+        _item(4, "auto", auto="no_hyphenation", text="без переносів"),
+        _item(5, "setting", set={"structural_unnumbered": True}),  # an AUTO name given as a setting
+    ]}])
+    ins = data["source"]["instructions"]
+    assert [i["status"] for i in ins] == ["applied", "manual", "planned", "applied", "applied", "applied"]
+    assert ins[5]["how"].startswith("Вступ, висновки")
+    assert data["kinds"]["lab"]["new_page_sections"] is True
+    assert "зараз: справа вгорі" in ins[1]["how"]
+    assert ins[3]["text"] == ins[4]["text"] == sentences[3]                 # the methodology's own words
+    assert ins[3]["how"].startswith("Правило: кегль 14.") and ins[4]["how"].startswith("Правило: без переносів.")
+
+
 def test_family_follows_the_language():
     data, _ = mi.assemble(["Margini 2,5 cm."], [{"language": "it", "items": [
         _item(1, "setting", set={"margin_top_mm": 25})]}])
@@ -137,6 +157,25 @@ def test_every_sentence_gets_an_answer(monkeypatch):
     assert "[13] " not in prompts[2] and "[14] " in prompts[2]
 
 
+def test_no_rule_on_a_rule_is_asked_about_again(monkeypatch):
+    sentences = ["Сторінки нумерують арабськими цифрами.", "Методичку підготувала кафедра.", "Шрифт слід брати 14.",
+                 "Аркуш завдання враховується, його слід рахувати."]
+    prompts = []
+
+    def fake(prompt, import_id=None):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            return {"items": [_item(k, "info") for k in (1, 2, 3)] + [_item(4, "none")]}
+        return {"items": [_item(1, "auto", auto="pages_continuous"), _item(3, "info"),       # 3 stays info
+                          _item(4, "student")]}
+
+    monkeypatch.setattr(mi, "_ask", fake)
+    result = mi.read_part(sentences, 0, 4, 1, 1)
+    assert "[1] " in prompts[1] and "[4] " in prompts[1] and "[2] " not in prompts[1]   # 2 reads as no rule
+    assert sorted((i["s"], i["type"]) for i in result["items"]) == [
+        ([1], "auto"), ([2], "info"), ([3], "info"), ([4], "student")]
+
+
 def test_an_answer_cut_off_is_read_in_halves(monkeypatch):
     asked = []
 
@@ -145,7 +184,7 @@ def test_an_answer_cut_off_is_read_in_halves(monkeypatch):
         asked.append(numbers)
         if len(numbers) > 3:
             raise mi.Truncated()
-        return {"items": [_item(k, "info") for k in numbers]}
+        return {"items": [_item(k, "student") for k in numbers]}       # no "info": nothing to recheck
 
     monkeypatch.setattr(mi, "_ask", fake)
     result = mi.read_part(SENTENCES, 0, 10, 1, 1)
@@ -247,7 +286,9 @@ def test_a_lost_job_goes_on_from_its_last_part(engine, inline_jobs, monkeypatch)
     with Session(engine) as session:
         done = session.get(MethodologyImport, job.id)
         assert done.status == "done" and done.parts_done == total
-        assert done.profile["source"]["instructions"][0]["text"] == "Перша частина."
+        first_instruction = done.profile["source"]["instructions"][0]
+        # from the saved part (info); read again, the model would have made it a setting
+        assert first_instruction["status"] == "info" and first_instruction["text"] == RULES[0]
     assert len(inline_jobs) == total - 1               # the first part was not read again
     # parts read by another version of the reading are not reused: their numbers may differ
     assert mi.saved_parts({"parts": [first]}) == [] and mi.saved_parts(None) == []
