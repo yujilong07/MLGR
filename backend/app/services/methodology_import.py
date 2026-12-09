@@ -18,6 +18,7 @@ import json
 import os
 import re
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Lock
@@ -35,7 +36,7 @@ from app.services.profiles import KINDS, PRESETS, ProfileData
 
 logger = structlog.get_logger().bind(service="methodology")
 
-PROMPT_VERSION = "5"
+PROMPT_VERSION = "6"
 QUEUED, RUNNING, DONE, ERROR = "queued", "running", "done", "error"
 READING, CHECKING, WAITING = "reading", "checking", "waiting"
 STALE = timedelta(minutes=12)            # a part never takes that long: the job's process is gone
@@ -154,14 +155,15 @@ _SYSTEM = """Classify the numbered sentences [n] of a university methodology (ru
 Every number must be in an item. Each item has "w": the first two words of its first sentence, copied. Types:
 heading: a heading of the methodology.
 none: no instruction (title page, contents, page numbers, sample entries or texts, an example of a rule stated elsewhere). Consecutive none sentences: ONE item, range ["a-b"].
-An instruction (requirement, recommendation, permission, prohibition; also about content, printing, signatures; also a rule shown only by an example) is one of:
-setting + "set": {NAME: value} from SETTINGS (mm, cm, pt, true/false), ONLY values the sentence states; + "kinds" (lab|essay|course) only if just for some kinds (lab = lab/practical/control work, course = course work/thesis);
-auto + "auto": NAME, if that AUTO entry fully covers it;
-planned + "planned": NAME, if that PLANNED entry covers it;
-student: depends on what the student writes or does;
-manual + "note": a rule nothing above covers; note = what to do, at most 10 words, in the methodology's language;
-info: background, or a permission that changes nothing.
-Check AUTO and SETTINGS first (numbering, captions, contents, appendices are there). Unsure between auto and manual: manual. Several rules in a sentence: one item per rule, same "s", each with a short "text" naming its rule. Otherwise no "text": never copy a sentence.
+An instruction (requirement, recommendation, permission, prohibition; also about content, printing, signatures; also a rule shown only by an example) gets the FIRST of these that fits:
+1. setting + "set": {NAME: value} from SETTINGS (mm, cm, pt, true/false), ONLY values the sentence states; + "kinds" (lab|essay|course) only if just for some kinds (lab = lab/practical/control work, course = course work/thesis).
+2. auto + "auto": an AUTO NAME that does it. Most layout rules are in AUTO or SETTINGS: numbering of sections, subsections, items, figures, tables, formulas, appendices, pages; captions; contents; title page; new pages; hyphenation; blank lines.
+3. planned + "planned": a PLANNED NAME that will do it (checker: how numbers, units, signs are written, references to figures/tables/sources).
+4. student: what or how the student writes or chooses (wording, names, abbreviations, lists, explanations under formulas, which figures or tables to include).
+5. manual + "note": ONLY a layout rule nothing above does, which the student must do in Word by hand; note = what to do, at most 10 words.
+6. info: background, or a permission that changes nothing.
+Several rules in a sentence: one item per rule, same "s", each with a short "text" naming its rule. Otherwise no "text": never copy a sentence.
+Write "note" and "text" in the methodology's language (Ukrainian for a Ukrainian one), never in English unless it is English.
 
 JSON only: {"title": "<methodology title or \"\">", "language": "<ISO 639-1>", "items": [{"s": [n] or ["a-b"], "w": "...", "type": "...", <only the keys this type needs>}]}
 
@@ -169,6 +171,15 @@ JSON only: {"title": "<methodology title or \"\">", "language": "<ISO 639-1>", "
 
 _PART = "Part {n} of {total}.{context}"
 _AGAIN = "These sentences got no item before; return an item for each of them."
+_RECHECK = ("These sentences were classified as info or none, but they read like rules. Classify each again "
+            "(setting, auto, planned, student, manual); info or none only if it really is no rule.")
+# words of an obligation, permission or prohibition: an "info" or "none" answer for such a sentence is asked about
+# again (nothing is left out by them: every sentence is read anyway)
+_RULE_WORDS = re.compile(
+    r"\b(слід|треба|потрібно|необхідно|повин\w*|мають|має|допуска\w*|дозволя\w*|забороня\w*|не можна|"
+    r"рекоменд\w*|нумеру\w*|розміщу\w*|ставлять|пишуть|друку\w*|виконують|подають|оформлю\w*|"
+    r"must|should|shall|required|allowed|deve|devono|si consiglia|"
+    r"\w{3,}(ють|ять))\b", re.I)            # "відділяють", "наводять": how Ukrainian rules are put
 
 
 class ImportFailed(Exception):
@@ -326,6 +337,36 @@ def _classify(sentences: list[str], asked: list[int], header: str, import_id: in
     return {**answer, "items": items}
 
 
+NO_RULE = ("info", "none")
+
+
+def _recheck_no_rule(sentences: list[str], items: list[dict], n: int, total: int, import_id: int | None) -> list[dict]:
+    """Sentences answered only with "info" or "none" though they read like rules: asked about once more;
+    a new answer replaces the old one."""
+    by_sentence: dict[int, set] = {}
+    for item in items:
+        for k in item["s"]:
+            by_sentence.setdefault(k, set()).add(item.get("type"))
+    doubtful = [k for k, types in sorted(by_sentence.items())
+                if types <= set(NO_RULE) and _RULE_WORDS.search(sentences[k - 1])]
+    if not doubtful:
+        return items
+    if import_id:
+        _touch(import_id, stage=CHECKING)
+    again = [i for i in _classify(sentences, doubtful, _PART.format(n=n, total=total, context="") + " " + _RECHECK,
+                                  import_id)["items"] if i.get("type") != "heading"]
+    answered = {k for item in again for k in item["s"]}
+    logger.info("methodology_no_rule_rechecked", part=n, doubtful=len(doubtful), answered=len(answered))
+    kept = []
+    for item in items:
+        if item.get("type") in NO_RULE and set(item["s"]) <= answered:
+            continue
+        if item.get("type") in NO_RULE and set(item["s"]) & answered:
+            item = {**item, "s": [k for k in item["s"] if k not in answered]}
+        kept.append(item)
+    return kept + again
+
+
 def read_part(sentences: list[str], start: int, end: int, n: int, total: int, previous_section: str = "",
               import_id: int | None = None) -> dict:
     """Every sentence of one part classified; asks again, about them only, for the sentences left
@@ -347,6 +388,7 @@ def read_part(sentences: list[str], start: int, end: int, n: int, total: int, pr
         where = f" They are in the section «{section[:200]}»." if section else ""
         items += _classify(sentences, missing, _PART.format(n=n, total=total, context=where) + " " + _AGAIN,
                            import_id)["items"]
+    items = _recheck_no_rule(sentences, items, n, total, import_id)
     covered = {k for item in items for k in item["s"]}
     headings = [i for i in items if i.get("type") == "heading"]
     last_section = " ".join(sentences[k - 1] for k in headings[-1]["s"]) if headings else previous_section
@@ -387,9 +429,25 @@ def _set(data: dict, path: str, kinds: list[str], value):
             data["kinds"][kind][name] = value
 
 
+def _get(data: dict, path: str, kind: str = "lab"):
+    area, name = path.split(".", 1)
+    if area == "layout":
+        if name.startswith("margins_mm."):
+            return data["layout"]["margins_mm"][int(name.rsplit(".", 1)[1])]
+        return data["layout"][name]
+    return data["kinds"][kind][name]
+
+
+_VALUES_UK = {"top-right": "справа вгорі", "bottom-center": "унизу по центру", "center": "по центру",
+              "left": "зліва", "indent": "з абзацного відступу", "references": "«Перелік посилань»",
+              "references_course": "«Перелік джерел посилання»"}
+
+
 def _shown(value, kind: str) -> str:
     if kind == "bool":
         return "так" if value else "ні"
+    if kind == "str" and value in _VALUES_UK:
+        return _VALUES_UK[value]
     return str(value).replace(".", ",") if kind == "float" else str(value)
 
 
@@ -433,6 +491,26 @@ def _apply_settings(data: dict, raw: dict, n: str, set_by: dict) -> tuple[str, s
     return "applied", f"Профіль: {'; '.join(applied)}."
 
 
+def _named(data: dict, raw: dict, name: str, n: str, set_by: dict) -> tuple[str, str]:
+    """An "auto" or "planned" answer, by the name it gives — which may be from any of the lists."""
+    if name not in AUTO and name not in PLANNED and name not in SETTINGS:
+        # "checker_units", "auto_toc": the known name inside the one the model gave
+        found = [known for known in (*AUTO, *PLANNED, *SETTINGS) if re.search(rf"(^|_){known}(_|$)", name)]
+        name = max(found, key=len) if found else name
+    if name in AUTO:
+        return "applied", AUTO[name][1]
+    if name in PLANNED:
+        return "planned", PLANNED[name][1]
+    if name in SETTINGS:
+        path, _, label, value_kind = SETTINGS[name]
+        if value_kind == "bool":       # "MLGR does this": the setting is on
+            return _apply_settings(data, {**raw, "set": {name: True}}, n, set_by)
+        current = _get(data, path)
+        return "manual", (f"У профілі є налаштування «{label}» (зараз: {_shown(current, value_kind)}) — "
+                          "перевірте, чи це те, що вимагає методичка.")
+    return "manual", "Модель не визначила, як MLGR це виконує — перевірте й зробіть самі, якщо потрібно."
+
+
 def assemble(sentences: list[str], parts: list[dict]) -> tuple[dict, str]:
     """(ProfileData as JSON, title) from the model's answers about every sentence."""
     language = next((p["language"] for p in parts if p.get("language")), "uk")
@@ -447,6 +525,7 @@ def assemble(sentences: list[str], parts: list[dict]) -> tuple[dict, str]:
     covered_by_instructions = set()
 
     instructions, set_by = [], {}
+    shared = Counter(tuple(i["s"]) for i in items if i.get("type") not in ("heading", "none"))
     for raw in items:
         kind_of = str(raw.get("type") or "").strip()
         if kind_of in ("heading", "none"):
@@ -454,27 +533,29 @@ def assemble(sentences: list[str], parts: list[dict]) -> tuple[dict, str]:
         n = str(len(instructions) + 1)
         covered_by_instructions.update(raw["s"])
         section = next((h for at, h in reversed(headings) if at <= raw["s"][0]), "")
-        text = str(raw.get("text") or "").strip() or " ".join(sentences[k - 1] for k in raw["s"])
+        text = " ".join(sentences[k - 1] for k in raw["s"])           # the methodology's own words
+        rule = str(raw.get("text") or "").strip()                      # one of several rules in them
         status = STATUS_FROM_TYPE.get(kind_of, "manual")
         how = ""
-        if kind_of == "auto":
-            how = AUTO.get(str(raw.get("auto") or ""), (None, ""))[1]
-            if not how:
-                status, how = "manual", "MLGR цього сам не робить — зробіть у Word."
-        elif kind_of == "planned":
-            how = PLANNED.get(str(raw.get("planned") or ""), (None, ""))[1]
-            if not how:
-                status, how = "manual", "MLGR цього поки не робить — зробіть у Word."
+        if kind_of in ("auto", "planned"):
+            status, how = _named(data, raw, str(raw.get(kind_of) or "").strip(), n, set_by)
         elif kind_of == "student":
             how = str(raw.get("note") or "").strip() or "Залежить від того, що ви напишете чи зробите."
         elif kind_of == "manual":
             how = str(raw.get("note") or "").strip() or "MLGR цього не робить — зробіть у Word."
         elif kind_of == "setting":
-            status, how = _apply_settings(data, raw, n, set_by)
+            values = raw.get("set") if isinstance(raw.get("set"), dict) else {}
+            other = [name for name in values if name not in SETTINGS]
+            if values and len(other) == len(values):      # a name from AUTO or PLANNED given as a setting
+                status, how = _named(data, raw, str(other[0]), n, set_by)
+            else:
+                status, how = _apply_settings(data, raw, n, set_by)
         elif kind_of == "unanswered":
             status, how = "manual", UNANSWERED
         elif kind_of != "info":
             status, how = "manual", "Не вдалося визначити, як це виконати — перевірте самі."
+        if rule and shared[tuple(raw["s"])] > 1:
+            how = f"Правило: {rule}. {how}".strip()
         instructions.append({"id": n, "section": section[:200], "text": text[:2000], "status": status,
                              "how": how[:600]})
 
