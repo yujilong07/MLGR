@@ -13,7 +13,7 @@ from app.services.docx_builder import IMAGE_WIDTH, image_size
 import itertools
 import re
 
-from app.services.content import split_inline
+from app.services.content import bind_units, split_inline
 from app.services.math_render import FormulaError, latex_to_svg
 from app.services.course_pages import (
     abstract_counts_line, abstract_keywords, abstract_paragraphs, calendar_rows, course_words, is_thesis,
@@ -161,7 +161,7 @@ def _math_svg(latex, inline):
 
 
 def _inline_html(line):
-    return ''.join(_math_svg(v, inline=True) if kind == "math" else escape(v) for kind, v in split_inline(line))
+    return ''.join(_math_svg(v, inline=True) if kind == "math" else escape(bind_units(v)) for kind, v in split_inline(line))
 
 
 def _paragraphs(text, cls=None):

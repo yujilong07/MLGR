@@ -1106,6 +1106,7 @@ async function initEditor() {
     document.getElementById(id)?.addEventListener('click', addSection));
   document.getElementById('btn-save')?.addEventListener('click', () => saveReport());
   document.getElementById('btn-conclusion')?.addEventListener('click', streamConclusion);
+  document.getElementById('btn-check')?.addEventListener('click', runTextCheck);
   document.getElementById('btn-generate')?.addEventListener('click', generateDocx);
   document.getElementById('btn-preview')?.addEventListener('click', previewReport);
   document.getElementById('btn-tex')?.addEventListener('click', downloadTex);
@@ -2460,6 +2461,139 @@ function updateReadiness() {
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     if (el?.matches('input, textarea')) el.focus({ preventScroll: true });
   });
+}
+
+/* ═════════ text checker (backend services/text_check.py) ═════════ */
+// The saved report is checked on the server: numbers and units, signs, lists, headings, references to
+// figures, tables, formulas and sources. Each finding says where it is ("0.1#2": the 3rd block of
+// subsection 1.2 as saved, "introduction", "bibliography#3", "conclusions:0") and the words around it.
+const CHECK_FIELDS = { goal: ['f-goal', 'Мета'], introduction: ['f-intro', 'Вступ'], conclusion: ['ai-output', 'Висновки'],
+                       abbreviations: ['m-abbreviations', 'Скорочення'], abstract: ['m-abstract', 'Реферат (анотація)'] };
+
+async function runTextCheck() {
+  const btn = document.getElementById('btn-check');
+  if (!(await saveReport({ quiet: true }))) return;     // the server checks what is saved
+  setLoading(btn, true);
+  try {
+    renderCheck(await req('GET', `/reports/${reportId}/check`));
+  } catch (ex) { toast(ex.message, 'err'); }
+  finally { setLoading(btn, false); }
+}
+
+// [words of the interface, the student's own title]
+function checkWhere(at) {
+  const [place, k] = String(at).split('#');
+  if (CHECK_FIELDS[place]) return [CHECK_FIELDS[place][1], ''];
+  if (place === 'bibliography') return [`Перелік джерел, ${Number(k) + 1}`, ''];
+  if (place.startsWith('conclusions:')) return [`Висновки до розділу ${labelOf(place.split(':')[1])}`, ''];
+  const item = blockAt(place);
+  if (!item) return ['', ''];
+  const label = labelOf(place);
+  const head = sections[Number(place.split('.')[0])]?.appendix && !place.includes('.') ? `Додаток ${label}` : label;
+  return [head, (item.title || '').trim()];
+}
+
+function renderCheck(r) {
+  const box = document.getElementById('check-result');
+  const issues = r.issues || [];
+  const titles = Object.fromEntries((r.rules || []).map(x => [x.key, x.title]));
+  const clean = (r.rules || []).filter(x => !x.count).map(x => x.title);
+  const groups = {};
+  issues.forEach((it, n) => (groups[it.rule] ||= []).push([it, n]));
+  const item = ([it, n]) => {
+    const [a, b] = it.mark || [0, 0];
+    const ex = it.excerpt
+      ? `<span class="chk-ex" translate="no">${esc(it.excerpt.slice(0, a))}<mark>${esc(it.excerpt.slice(a, b))}</mark>${esc(it.excerpt.slice(b))}</span>` : '';
+    const [where, title] = checkWhere(it.at);
+    return `<button type="button" class="chk-item" data-n="${n}">
+      <span class="chk-where"><span>${esc(where)}</span> <span translate="no">${esc(title)}</span></span>${ex}<span class="chk-msg">${esc(it.message)}</span></button>`;
+  };
+  box.innerHTML = (issues.length
+    ? `<p class="chk-total">Знайдено місць: ${issues.length}</p>` + Object.entries(groups).map(([rule, list], g) => `
+      <details class="chk-group" ${g === 0 || Object.keys(groups).length < 4 ? 'open' : ''}>
+        <summary><span>${esc(titles[rule] || rule)}</span><span class="badge">${list.length}</span></summary>
+        ${list.map(item).join('')}
+      </details>`).join('')
+    : '<p class="chk-total ready-ok">Зауважень немає — усе, що перевіряється, оформлено правильно.</p>')
+    + (clean.length && issues.length
+      ? `<p class="text-sm text-muted chk-clean"><span>Без зауважень:</span> ${clean.map(t => `<span>${esc(t)}</span>`).join(', ')}</p>` : '')
+    + '<p class="text-sm text-muted">Змінили текст — натисніть «Перевірити» ще раз.</p>';
+  box.querySelectorAll('.chk-item').forEach(b => b.onclick = () => goToFinding(issues[Number(b.dataset.n)]));
+}
+
+// selects `mark` inside a textarea, near `excerpt` when it is there (the same words may be in it twice)
+function selectInTextarea(ta, finding) {
+  const [a, b] = finding.mark || [0, 0];
+  const marked = (finding.excerpt || '').slice(a, b);
+  const core = (finding.excerpt || '').replace(/^…|…$/g, '');
+  let at = core ? ta.value.indexOf(core) : -1;
+  let start = -1;
+  if (at !== -1) start = ta.value.indexOf(marked, at);
+  if (start === -1 && marked) start = ta.value.indexOf(marked);
+  ta.focus({ preventScroll: true });
+  if (start !== -1) ta.setSelectionRange(start, start + marked.length);
+  return start !== -1;
+}
+
+function flash(el) {
+  el.classList.remove('chk-flash');
+  void el.offsetWidth;
+  el.classList.add('chk-flash');
+}
+
+function goToFinding(finding) {
+  const [place, k] = String(finding.at).split('#');
+  if (editorMode === 'latex') {
+    const ta = document.getElementById('tex-src');
+    const field = CHECK_FIELDS[place] && document.getElementById(CHECK_FIELDS[place][0]);
+    if (field && !field.closest('.hidden') && field.offsetParent) {      // fields kept outside the source
+      field.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      selectInTextarea(field, finding);
+      return;
+    }
+    if (ta && selectInTextarea(ta, finding)) {
+      const line = ta.value.slice(0, ta.selectionStart).split('\n').length;
+      const lh = parseFloat(getComputedStyle(ta).lineHeight) || 20;
+      window.scrollTo({ top: ta.getBoundingClientRect().top + window.scrollY + line * lh - 160, behavior: 'smooth' });
+    } else if (/^\d/.test(place)) {
+      const [i, j] = place.split('.').map(Number);
+      jumpToTexHeading(i, Number.isInteger(j) ? j : null);
+    }
+    return;
+  }
+  let el = null;
+  if (CHECK_FIELDS[place]) el = document.getElementById(CHECK_FIELDS[place][0]);
+  else if (place === 'bibliography') el = document.getElementById('f-refs');
+  else if (place.startsWith('conclusions:')) el = document.querySelector(`[data-concl-path="${place.split(':')[1]}"]`);
+  else if (k !== undefined) {
+    // k counts the blocks as saved: empty text blocks are not saved (sectionsPayload)
+    const blocks = blockAt(place)?.blocks || [];
+    let saved = -1;
+    const index = blocks.findIndex(b => !(b.type === 'text' && !(b.text || '').trim()) && ++saved === Number(k));
+    el = document.querySelector(`[data-blk="${place}|${index}"]`);
+  }
+  if (!el && /^\d/.test(place)) el = document.getElementById(`sec-${place.replaceAll('.', '-')}`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  flash(el.closest('.blk') || el);
+  const tas = el.matches('textarea') ? [el] : [...el.querySelectorAll('textarea')];
+  if (place === 'bibliography' && tas[0]) {
+    const lines = tas[0].value.split('\n');
+    const nonEmpty = lines.map((l, i) => [l, i]).filter(([l]) => l.trim());
+    const line = nonEmpty[Number(k)]?.[1];
+    if (line !== undefined) {
+      const start = lines.slice(0, line).join('\n').length + (line ? 1 : 0);
+      tas[0].focus({ preventScroll: true });
+      tas[0].setSelectionRange(start, start + lines[line].length);
+    }
+    return;
+  }
+  if (/^\d/.test(place) && k === undefined) {          // its heading, or a figure of the section
+    const title = el.querySelector('.sec-name');
+    if (title && finding.excerpt) selectInTextarea(title, finding);
+    return;
+  }
+  tas.some(ta => selectInTextarea(ta, finding));
 }
 
 /* ═════════ course work: task sheet and calendar plan (report.meta) ═════════ */

@@ -32,7 +32,7 @@ from app.database import engine
 from app.models.report import MethodologyImport
 from app.services import ai_service
 from app.services.methodology_text import RULE_WORDS, group, segments, set_aside
-from app.services.profiles import KINDS, PRESETS, ProfileData
+from app.services.profiles import CHECKER_HOW, KINDS, PRESETS, ProfileData
 
 logger = structlog.get_logger().bind(service="methodology")
 
@@ -127,9 +127,14 @@ AUTO = {
                "Кваліфікаційна робота: РЕФЕРАТ з підрахунком сторінок, таблиць, рисунків, джерел і додатків, ключові слова великими літерами; аркуш завдання рахується як одна сторінка; «Висновки до розділу» в кінці розділів і в змісті."),
 }
 
+# what MLGR checks in the student's text (services/text_check.py): name -> (for the model, for the student).
+# Shown to the model in the PLANNED line, as before it existed, so the prompt and earlier readings stay valid.
+CHECKED = {
+    "checker": ("text checker: units, numbers, decimal comma, signs, references to figures/tables/sources and their order", CHECKER_HOW),
+}
+
 # what MLGR will do: name -> (for the model, for the student)
 PLANNED = {
-    "checker": ("text checker: units, numbers, decimal comma, signs, references to figures/tables/sources and their order", "Буде в перевірці тексту (наступний етап): MLGR знайде такі місця й попередить."),
     "heading_level4": ("4th heading level", "Четвертий рівень нумерації (1.1.1.1) буде додано."),
     "figure_legend": ("explanatory data under a figure", "Окреме поле для пояснювальних даних рисунка буде додано."),
     "table_continuation": ("\"Continuation of table N\"", "Напис «Продовження таблиці …» буде додано; поки його можна вписати у Word."),
@@ -149,7 +154,7 @@ UNREAD = "Прочитано без моделі: схоже на вимогу �
 
 def _catalogue() -> str:
     line = lambda table, at: "; ".join(f"{name}: {entry[at]}" for name, entry in table.items())
-    return f"SETTINGS: {line(SETTINGS, 1)}\nAUTO: {line(AUTO, 0)}\nPLANNED: {line(PLANNED, 0)}"
+    return f"SETTINGS: {line(SETTINGS, 1)}\nAUTO: {line(AUTO, 0)}\nPLANNED: {line({**CHECKED, **PLANNED}, 0)}"
 
 
 _SYSTEM = """Classify the numbered sentences [n] of a university methodology (rules for formatting students' works) for MLGR, an app that lays works out.
@@ -486,12 +491,14 @@ def _apply_settings(data: dict, raw: dict, n: str, set_by: dict) -> tuple[str, s
 
 def _named(data: dict, raw: dict, name: str, n: str, set_by: dict) -> tuple[str, str]:
     """An "auto" or "planned" answer, by the name it gives — which may be from any of the lists."""
-    if name not in AUTO and name not in PLANNED and name not in SETTINGS:
+    if name not in AUTO and name not in PLANNED and name not in CHECKED and name not in SETTINGS:
         # "checker_units", "auto_toc": the known name inside the one the model gave
-        found = [known for known in (*AUTO, *PLANNED, *SETTINGS) if re.search(rf"(^|_){known}(_|$)", name)]
+        found = [known for known in (*AUTO, *CHECKED, *PLANNED, *SETTINGS) if re.search(rf"(^|_){known}(_|$)", name)]
         name = max(found, key=len) if found else name
     if name in AUTO:
         return "applied", AUTO[name][1]
+    if name in CHECKED:
+        return "check", CHECKED[name][1]
     if name in PLANNED:
         return "planned", PLANNED[name][1]
     if name in SETTINGS:

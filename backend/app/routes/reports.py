@@ -9,13 +9,16 @@ from app.models.report import Report, ReportImage
 from app.models.user import User
 from app.schemas.report import ReportCreate, ReportUpdate, ReportResponse
 from app.services.auth_service import get_current_user
-from app.services.image_store import check_quota, delete_image as remove_image, is_available, ordered, save_image
+from app.services.image_store import (
+    check_quota, delete_image as remove_image, ensure_all_local, is_available, ordered, save_image,
+)
 from app.limiter import limiter, get_user_email
 from app.services.locale import DEFAULT_STANDARD
 from app.routes.profiles import own_profile
 from app.services import profiles as format_profiles
 from app.services.generation import delete_files as delete_generated_files
 from app.services.latex_doc import parse_latex_body
+from app.services import text_check
 
 UNPLACED = "u"
 MAX_REPORTS_PER_USER = int(os.getenv("MAX_REPORTS_PER_USER", "300"))
@@ -120,6 +123,21 @@ def _apply_latex(session: Session, report: Report) -> list[str]:
             img.section_path = UNPLACED
         session.add(img)
     return parsed["warnings"]
+
+@reports_router.get('/{id}/check')
+@limiter.limit("30/minute", key_func=get_user_email)
+def check_report_text(request: Request, id: int, current_user: User = Depends(get_current_user),
+                      session: Session = Depends(get_session)):
+    """The text checker (services/text_check.py) on the saved report: what the methodology's rules about
+    numbers, units, signs, lists, headings and references find in it."""
+    report = session.exec(select(Report).where(Report.id == id, Report.user_id == current_user.id)).first()
+    if not report:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    # figures are numbered as in the document: those whose file is there (restored from the database)
+    images = ensure_all_local(session, session.exec(
+        select(ReportImage).where(ReportImage.report_id == id, ReportImage.section_path != UNPLACED)).all())
+    return text_check.check(report, images)
+
 
 @reports_router.delete('/{id}', status_code=status.HTTP_204_NO_CONTENT)
 def delete_report_by_id(id: int, current_user: User = Depends(get_current_user), session: Session = Depends(get_session)):

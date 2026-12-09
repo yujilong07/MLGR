@@ -11,7 +11,7 @@ import math
 import os
 
 from app.services import locale as doc_locale
-from app.services.content import split_inline
+from app.services.content import bind_units, split_inline
 from app.services.math_render import FormulaError, latex_to_omml
 from app.services.report_outline import (
     Figure, Formula, Heading, Listing, References, Table, Text,
@@ -620,7 +620,7 @@ def add_paragraph_text(document, text, where_flush=False):
             if kind == "math":
                 _append_math(paragraph, value)
             elif value:
-                set_font(paragraph.add_run(value))
+                set_font(paragraph.add_run(bind_units(value)))
     return paragraph
 
 
@@ -650,7 +650,7 @@ def _cell_text(cell, text, bold=False, size=None, align=WD_ALIGN_PARAGRAPH.LEFT)
         if kind == "math":
             _append_math(para, value)
         elif value:
-            set_font(para.add_run(value), size=size, bold=bold)
+            set_font(para.add_run(bind_units(value)), size=size, bold=bold)
     return para
 
 
