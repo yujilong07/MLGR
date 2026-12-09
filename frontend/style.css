@@ -907,6 +907,9 @@ h2.dv-h { text-align: left; text-indent: var(--indent); }
 .where-flush .dv-where .dv-text > p:first-child { text-indent: 0; }
 .dv-num { user-select: none; }
 .dv-cap-left { text-indent: 0 !important; text-align: left !important; }
+.dv-abbr { width: 100%; border-collapse: collapse; }
+.dv-abbr td { padding: 0; vertical-align: top; text-align: left; }
+.dv-abbr td:first-child { width: 30%; padding-right: 6pt; }
 .dv-code { margin: 0; font: var(--code)/calc(var(--code) * 1.13) "Courier New", "Liberation Mono", monospace; white-space: pre-wrap; tab-size: 4; }
 .dv-fig { position: relative; margin: 0; text-align: center; }
 .dv-fig img { display: block; max-width: 127mm; max-height: 170mm; margin: 0 auto; }

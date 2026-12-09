@@ -21,7 +21,7 @@ from app.services.course_pages import (
     wants_toc,
 )
 from app.services.report_outline import (
-    Figure, Formula, Heading, Listing, References, Table, Text,
+    Abbreviations, Figure, Formula, Heading, Listing, References, Table, Text,
     doc_style, is_where_line, iter_report_blocks, text_lines, work_counts,
 )
 from app.services.templates import resolve_title_page
@@ -96,6 +96,9 @@ h1.new-page { break-before: page; }
 .formula svg, p svg { display: inline-block; }
 .latex-src { font-family: "Cambria Math", "Liberation Serif", serif; font-style: italic; }
 .refs p { text-indent: @@indent@@cm; }
+table.abbr { width: 100%; border-collapse: collapse; }
+table.abbr td { padding: 0; vertical-align: top; text-align: left; }
+table.abbr td:first-child { width: 30%; padding-right: 6pt; }
 
 .table-caption { text-indent: @@tablecapindent@@cm; text-align: @@tablecap@@; break-after: avoid; }
 p.where { text-indent: 0; }
@@ -336,6 +339,10 @@ def _build_html(report, images, pages=0):
                         f'<span class="n">{f"({block.number})" if block.number else ""}</span></div>')
         elif isinstance(block, Table):
             body.append(_table_html(block))
+        elif isinstance(block, Abbreviations):
+            body.append('<table class="abbr">' + ''.join(
+                f'<tr><td>{_inline_html(short)}</td><td>{_inline_html(meaning)}</td></tr>'
+                for short, meaning in block.rows) + '</table>')
         elif isinstance(block, References):
             body.append('<div class="refs">' + ''.join(
                 f'<p>{escape(loc.reference(n, item))}</p>' for n, item in enumerate(block.items, start=1)) + '</div>')

@@ -156,3 +156,29 @@ def list_levels(lines) -> list[int]:
 def extra_indents(lines) -> list[int]:
     """How many paragraph indents a line starts further than a paragraph: a nested list item's level - 1."""
     return [max(level - 1, 0) for level in list_levels(lines)]
+
+
+# ── abbreviations (ДСТУ 3008:2015, the методичка 12.2) ────────────────────────────
+# A column in alphabetical order: Ukrainian abbreviations first, then those in other languages;
+# on the left the abbreviation, on the right what it stands for.
+_UK_ALPHABET = "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя"
+_SPLIT = re.compile(r"\s+[–—-]\s+|\s*[–—]\s*|\s+=\s+")
+
+
+def _alphabet_key(text: str):
+    word = text.casefold()
+    first = next((ch for ch in word if ch.isalpha()), "")
+    group = 0 if first in _UK_ALPHABET else 1 if "a" <= first <= "z" else 2
+    return group, [(_UK_ALPHABET.index(ch) if ch in _UK_ALPHABET else 100 + ord(ch)) for ch in word]
+
+
+def abbreviation_rows(text: str) -> list[tuple[str, str]]:
+    """«КП – курсовий проєкт» lines -> [("КП", "курсовий проєкт"), ...], sorted."""
+    rows = []
+    for line in (text or "").replace("\r\n", "\n").split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        parts = _SPLIT.split(line, maxsplit=1)
+        rows.append((parts[0].strip(), parts[1].strip()) if len(parts) == 2 else (line, ""))
+    return sorted(rows, key=lambda row: _alphabet_key(row[0]))

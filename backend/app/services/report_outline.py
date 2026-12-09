@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 from app.services import locale as doc_locale
 from app.services.content import (
-    children, formula_numbered, item_blocks, main_and_appendices, table_header_rows, table_rows,
+    abbreviation_rows, children, formula_numbered, item_blocks, main_and_appendices, table_header_rows, table_rows,
 )
 
 
@@ -145,6 +145,12 @@ class Table:
 
 
 @dataclass
+class Abbreviations:
+    rows: list               # [(abbreviation, what it stands for)], in alphabetical order
+    at: str = "abbreviations"
+
+
+@dataclass
 class References:
     items: list = field(default_factory=list)
     at: str = "bibliography"
@@ -251,10 +257,10 @@ def _iter_blocks(report, images=None):
             yield heading(f"{sub_label} {sub_title}", level=depth + 1, at=f"{path}.{k}")
             yield from walk(sub, f"{path}.{k}", sub_label, depth + 1, local, section_label)
 
-    abbreviations = text_lines(report_meta(report).get("abbreviations"))
+    abbreviations = abbreviation_rows(report_meta(report).get("abbreviations"))
     if abbreviations and style.kind != "lab":
         yield heading(words["abbreviations"])
-        yield body(Text("\n".join(abbreviations)), "abbreviations")
+        yield body(Abbreviations(abbreviations))
 
     if style.kind == "lab":
         yield heading(style.front_title)

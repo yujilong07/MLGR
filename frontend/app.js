@@ -3624,6 +3624,29 @@ const readParas = el => el.innerText.split('\n').map(l => l.trim()).filter(Boole
 ═══════════════════════════════════════════════════════ */
 const docLines = t => String(t || '').split('\n').map(l => l.trim()).filter(Boolean);
 // Paragraphs with inline formulas rendered; editable ones switch to raw text while focused
+// СКОРОЧЕННЯ: alphabetical, Ukrainian first, the abbreviation on the left (backend content.abbreviation_rows)
+const UK_ALPHABET = 'абвгґдеєжзиіїйклмнопрстуфхцчшщьюя';
+function abbreviationRows(text) {
+  const key = s => {
+    const w = s.toLowerCase();
+    const first = [...w].find(ch => /\p{L}/u.test(ch)) || '';
+    const group = UK_ALPHABET.includes(first) ? 0 : /[a-z]/.test(first) ? 1 : 2;
+    return [group, [...w].map(ch => UK_ALPHABET.includes(ch) ? UK_ALPHABET.indexOf(ch) : 100 + ch.codePointAt(0))];
+  };
+  const cmp = (a, b) => {
+    const [ga, ka] = key(a[0]), [gb, kb] = key(b[0]);
+    if (ga !== gb) return ga - gb;
+    for (let i = 0; i < Math.min(ka.length, kb.length); i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
+    return ka.length - kb.length;
+  };
+  return docLines(text).map(line => {
+    const parts = line.split(/\s+[–—-]\s+|\s*[–—]\s*|\s+=\s+/);
+    return parts.length > 1 ? [parts[0].trim(), line.slice(line.indexOf(parts[1], parts[0].length)).trim()] : [line, ''];
+  }).sort(cmp);
+}
+const abbreviationsHtml = text => `<table class="dv-abbr">${abbreviationRows(text).map(([a, b]) =>
+  `<tr><td>${inlineHtml(a)}</td><td>${inlineHtml(b)}</td></tr>`).join('')}</table>`;
+
 // Levels of list items, as backend content.list_levels: «а)» 1st, «1)» 2nd, «–» 3rd level of a complex list
 const LIST_KINDS = [/^[а-яіїєґa-z]\)\s/, /^\d{1,2}[.)]\s/, /^[–—\-•·]\s/];
 function listLevels(lines) {
@@ -3910,7 +3933,9 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
         <p class="dv-note">Зміст складається автоматично; номери сторінок з'являться в документі (вкладка PDF).</p>
       </section>`) + `
       <section class="dv-sheet dv-body ${sheet.cls} ${essayLike ? 'is-essay' : ''} ${course ? 'is-course' : ''}" style="${sheet.style}" lang="${loc.lang}">
-        ${abbreviations ? `<h1 class="dv-h">${esc(T.abbreviations)}</h1>${textBlock('meta|abbreviations', 'Термін – пояснення', meta.abbreviations)}${pagebreak}` : ''}
+        ${abbreviations ? `<h1 class="dv-h">${esc(T.abbreviations)}</h1>${editable
+          ? textBlock('meta|abbreviations', 'Термін – пояснення', meta.abbreviations) + '<p class="dv-note">У документі скорочення стануть за абеткою, у два стовпці.</p>'
+          : abbreviationsHtml(meta.abbreviations)}${pagebreak}` : ''}
         <h1 class="dv-h">${esc(front.title)}</h1>
         ${textBlock(front.bind, front.ph, front.text)}
         ${main}

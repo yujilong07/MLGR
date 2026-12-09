@@ -14,7 +14,7 @@ from app.services import locale as doc_locale
 from app.services.content import bind_units, extra_indents, split_inline
 from app.services.math_render import FormulaError, latex_to_omml
 from app.services.report_outline import (
-    Figure, Formula, Heading, Listing, References, Table, Text,
+    Abbreviations, Figure, Formula, Heading, Listing, References, Table, Text,
     doc_style, is_where_line, iter_report_blocks, text_lines, work_counts,
 )
 from app.services.course_pages import (
@@ -693,6 +693,28 @@ def add_table(document, number, caption, rows, header=1, spaced=False):
     return table
 
 
+def add_abbreviations(document, rows):
+    """СКОРОЧЕННЯ ТА УМОВНІ ПОЗНАКИ: a column in alphabetical order, the abbreviation on the left and
+    what it stands for on the right — a table without borders, in the body text's font and spacing."""
+    table = document.add_table(rows=len(rows), cols=2)
+    _remove_table_borders(table)
+    table.autofit = False
+    widths = (Mm(_layout().text_width_mm * 0.3), Mm(_layout().text_width_mm * 0.7))
+    for r, (short, meaning) in enumerate(rows):
+        for c, text in enumerate((short, meaning)):
+            cell = table.cell(r, c)
+            cell.width = widths[c]
+            para = cell.paragraphs[0]
+            para.paragraph_format.first_line_indent = Cm(0)
+            para.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            for kind, value in split_inline(text):
+                if kind == "math":
+                    _append_math(para, value)
+                elif value:
+                    set_font(para.add_run(bind_units(value)))
+    return table
+
+
 def add_references(document, items):
     paragraph = None
     for n, item in enumerate(items, start=1):
@@ -848,6 +870,9 @@ def _build_document(report, images, student_name):
         elif isinstance(block, References):
             add_references(document, block.items)
             pages.text("\n".join(block.items))
+        elif isinstance(block, Abbreviations):
+            add_abbreviations(document, block.rows)
+            pages.add(pages.line * len(block.rows))
 
     if toc_placeholder is not None:
         fill_table_of_contents(toc_placeholder, toc_headings)

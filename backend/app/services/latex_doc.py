@@ -16,7 +16,7 @@ import re
 import zipfile
 
 from app.services.content import (
-    bind_units, children, extra_indents, formula_numbered, item_blocks, main_and_appendices, split_inline, table_header_rows, table_rows,
+    abbreviation_rows, bind_units, children, extra_indents, formula_numbered, item_blocks, main_and_appendices, split_inline, table_header_rows, table_rows,
 )
 from app.services import locale as doc_locale
 from app.services.report_outline import doc_style, is_essay, is_where_line, section_conclusions
@@ -129,8 +129,12 @@ def to_latex_body(report, images=None) -> str:
     where_flush = not loc.layout.formula_where_indent
     meta = getattr(report, "meta", None) or {}
     abbreviations = (meta.get("abbreviations") or "").strip() if isinstance(meta, dict) else ""
-    if abbreviations and is_essay(report):
-        parts += [f"\\section*{{{words['abbreviations']}}}", *_paragraphs(abbreviations)]
+    rows = abbreviation_rows(abbreviations)
+    if rows and is_essay(report):
+        # a column in alphabetical order: the abbreviation on the left, what it stands for on the right
+        lines = "\n".join(f"  {inline_to_latex(a)} & {inline_to_latex(b)} \\\\" for a, b in rows)
+        parts += [f"\\section*{{{words['abbreviations']}}}",
+                  "\\noindent\\begin{tabular}{@{}p{0.3\\textwidth}p{0.66\\textwidth}@{}}\n" + lines + "\n\\end{tabular}"]
     if is_essay(report):
         parts += [f"\\section*{{{words['introduction']}}}", *_paragraphs(getattr(report, "introduction", ""))]
     else:
@@ -341,7 +345,9 @@ class _Parser:
         # goal / introduction / conclusion are plain text fields
         dest = {"front": self.front, "conclusion": self.conclusion, "references": self.references,
                 "abbreviations": self.abbreviations}[self.target]
-        if block["type"] == "text":
+        if block["type"] == "table" and self.target == "abbreviations":
+            dest += [" – ".join(c for c in row if c.strip()) for row in block["rows"] if any(c.strip() for c in row)]
+        elif block["type"] == "text":
             if self.target == "references":
                 dest += [re.sub(r"^\s*\d+[.)]\s*", "", l) for l in block["text"].split("\n") if l.strip()]
             else:
