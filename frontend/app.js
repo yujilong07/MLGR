@@ -1489,8 +1489,8 @@ async function loadSkipped(details) {
   try {
     const list = await req('GET', details.dataset.url);
     box.innerHTML = list.length
-      ? `<p class="fmt-note">Перегляньте, чи немає тут вимоги, яку модель пропустила.</p><ul>${list.map(s => `
-          <li class="skipped${s.heading ? ' heading' : ''}"><b translate="no">${s.n}</b><span translate="no">${esc(s.text)}</span></li>`).join('')}</ul>`
+      ? `<p class="fmt-note">Перегляньте, чи немає тут вимоги, яку модель пропустила. Позначені «відкладено» — рядки змісту, зразки джерел, вихідні дані: їх відклали за виглядом, не надсилаючи моделі.</p><ul>${list.map(s => `
+          <li class="skipped${s.heading ? ' heading' : ''}"><b translate="no">${s.n}</b><span><span translate="no">${esc(s.text)}</span>${s.aside ? ' <i class="aside-tag">відкладено</i>' : ''}</span></li>`).join('')}</ul>`
       : '<p class="fmt-note">Таких речень немає.</p>';
   } catch (err) {
     delete details.dataset.loaded;

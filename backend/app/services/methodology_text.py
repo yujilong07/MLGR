@@ -107,6 +107,14 @@ def _pieces(paragraph: str, limit: int) -> list[str]:
 _HEADING = re.compile(r"^(\d+(\.\d+)*\.?\s+\S|(ДОДАТОК|ADDENDUM|APPENDIX|APPENDICE|PRÍLOHA)\b)", re.I)
 _ITEM = re.compile(r"^([‒–—•\-]|[a-zа-яіїєґ]\)|\d+\))\s")
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[«\"(]?[A-ZА-ЯІЇЄҐ0-9])")
+# words of an obligation, permission or prohibition: such a sentence is never
+# set aside without the model, and an "info" or "none" answer for it is asked about again
+RULE_WORDS = re.compile(
+    r"\b(слід|треба|потрібно|необхідно|повин\w*|мають|має|допуска\w*|дозволя\w*|забороня\w*|не можна|"
+    r"рекоменд\w*|нумеру\w*|розміщу\w*|ставлять|пишуть|друку\w*|виконують|подають|оформлю\w*|"
+    r"must|should|shall|required|allowed|deve|devono|si consiglia|"
+    r"\w{3,}(ють|ять))\b", re.I)            # "відділяють", "наводять": how Ukrainian rules are put
+
 MAX_SEGMENT = 900
 _SHORT_END = re.compile(r"(?:^|[\s(.])\w{1,2}\.$")
 
@@ -151,14 +159,48 @@ def segments(text: str) -> list[str]:
     return [s for s in out if s.strip()]
 
 
-def group(sentences: list[str], limit: int = PART_CHARS) -> list[tuple[int, int]]:
-    """Consecutive sentences in parts of at most `limit` characters: (first, last + 1) each."""
-    parts, start, size = [], 0, 0
-    for n, sentence in enumerate(sentences):
-        if size and size + len(sentence) + 8 > limit:
-            parts.append((start, n))
-            start, size = n, 0
-        size += len(sentence) + 8
-    if start < len(sentences):
-        parts.append((start, len(sentences)))
+# what no rule looks like: contents lines, bibliographic samples, the imprint of the edition
+_CONTENTS = re.compile(r"[.…·]{6,}")
+_BIBLIO = re.compile(
+    r"\b\d+\s*с\.|(?:^|\s)[СC]\.\s*\d|\b[ТВ]\.\s*\d|\bВип\.|\bвип\.|№\s*\d|ISBN|ISSN|URL|https?://|"
+    r"Режим доступу|\bdoi\b|навч\.\s*посіб|монографія|\b[А-ЯІЇЄҐA-Z]\.\s?[А-ЯІЇЄҐA-Z]\.|"
+    r"[А-ЯІЇЄҐA-Z][\w'’-]+\s?:\s?[^,:]{1,40},\s*(?:19|20)\d\d")
+_IMPRINT = re.compile(r"УДК|ББК|Підп\.?\s*до\.?\s*друку|Формат\s*\d+\s*[xх×]|Ум\.\s*друк|Обл\.-вид|"
+                      r"Тираж|Наклад|Зам\.\s*№|Упорядник|Рецензент|Затверджено|Протокол\s*№", re.I)
+
+
+def _no_rule_by_look(sentence: str) -> bool:
+    if RULE_WORDS.search(sentence):
+        return False
+    letters = sum(c.isalpha() for c in sentence)
+    return letters <= 3 or bool(_CONTENTS.search(sentence) or _BIBLIO.search(sentence) or _IMPRINT.search(sentence))
+
+
+def set_aside(sentences: list[str]) -> list[int]:
+    """Numbers (1-based) of the sentences that are plainly no instruction: a contents line, a sample
+    bibliographic entry, the imprint, a page number. They are not sent to the model but are listed for
+    the student with the others that are no instructions. A sentence with a word of a rule never is."""
+    marked = [_no_rule_by_look(s) for s in sentences]
+    # a short piece of a sample between two others (a journal's name inside an entry)
+    for k in range(1, len(sentences) - 1):
+        if not marked[k] and marked[k - 1] and marked[k + 1] and len(sentences[k]) < 80 \
+                and not RULE_WORDS.search(sentences[k]):
+            marked[k] = True
+    return [k + 1 for k, on in enumerate(marked) if on]
+
+
+def group(sentences: list[str], limit: int = PART_CHARS, numbers: list[int] | None = None) -> list[list[int]]:
+    """The sentences to read (all, or the given numbers) in parts of at most `limit` characters."""
+    numbers = list(range(1, len(sentences) + 1)) if numbers is None else numbers
+    parts, current, size = [], [], 0
+    for k in numbers:
+        length = len(sentences[k - 1]) + 8
+        if current and size + length > limit:
+            parts.append(current)
+            current, size = [], 0
+        current.append(k)
+        size += length
+    if current:
+        parts.append(current)
     return parts
+

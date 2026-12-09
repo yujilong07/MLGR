@@ -31,12 +31,12 @@ from sqlmodel import Session
 from app.database import engine
 from app.models.report import MethodologyImport
 from app.services import ai_service
-from app.services.methodology_text import group, segments
+from app.services.methodology_text import RULE_WORDS, group, segments, set_aside
 from app.services.profiles import KINDS, PRESETS, ProfileData
 
 logger = structlog.get_logger().bind(service="methodology")
 
-PROMPT_VERSION = "6"
+PROMPT_VERSION = "7"
 QUEUED, RUNNING, DONE, ERROR = "queued", "running", "done", "error"
 READING, CHECKING, WAITING = "reading", "checking", "waiting"
 STALE = timedelta(minutes=12)            # a part never takes that long: the job's process is gone
@@ -173,13 +173,6 @@ _PART = "Part {n} of {total}.{context}"
 _AGAIN = "These sentences got no item before; return an item for each of them."
 _RECHECK = ("These sentences were classified as info or none, but they read like rules. Classify each again "
             "(setting, auto, planned, student, manual); info or none only if it really is no rule.")
-# words of an obligation, permission or prohibition: an "info" or "none" answer for such a sentence is asked about
-# again (nothing is left out by them: every sentence is read anyway)
-_RULE_WORDS = re.compile(
-    r"\b(слід|треба|потрібно|необхідно|повин\w*|мають|має|допуска\w*|дозволя\w*|забороня\w*|не можна|"
-    r"рекоменд\w*|нумеру\w*|розміщу\w*|ставлять|пишуть|друку\w*|виконують|подають|оформлю\w*|"
-    r"must|should|shall|required|allowed|deve|devono|si consiglia|"
-    r"\w{3,}(ють|ять))\b", re.I)            # "відділяють", "наводять": how Ukrainian rules are put
 
 
 class ImportFailed(Exception):
@@ -348,7 +341,7 @@ def _recheck_no_rule(sentences: list[str], items: list[dict], n: int, total: int
         for k in item["s"]:
             by_sentence.setdefault(k, set()).add(item.get("type"))
     doubtful = [k for k, types in sorted(by_sentence.items())
-                if types <= set(NO_RULE) and _RULE_WORDS.search(sentences[k - 1])]
+                if types <= set(NO_RULE) and RULE_WORDS.search(sentences[k - 1])]
     if not doubtful:
         return items
     if import_id:
@@ -367,18 +360,16 @@ def _recheck_no_rule(sentences: list[str], items: list[dict], n: int, total: int
     return kept + again
 
 
-def read_part(sentences: list[str], start: int, end: int, n: int, total: int, previous_section: str = "",
+def read_part(sentences: list[str], numbers: list[int], n: int, total: int, previous_section: str = "",
               import_id: int | None = None) -> dict:
-    """Every sentence of one part classified; asks again, about them only, for the sentences left
-    without an answer."""
-    first, last = start + 1, end      # sentence numbers are 1-based through the document
+    """Every sentence of one part (their numbers, 1-based through the document) classified; asks again,
+    about them only, for the sentences left without an answer."""
     context = f" The previous part ended in the section «{previous_section}»." if previous_section else ""
-    answer = _classify(sentences, list(range(first, last + 1)), _PART.format(n=n, total=total, context=context),
-                       import_id)
+    answer = _classify(sentences, list(numbers), _PART.format(n=n, total=total, context=context), import_id)
     items = answer["items"]
     for _ in range(2):
         covered = {k for item in items for k in item["s"]}
-        missing = [k for k in range(first, last + 1) if k not in covered]
+        missing = [k for k in numbers if k not in covered]
         if not missing:
             break
         if import_id:
@@ -395,7 +386,7 @@ def read_part(sentences: list[str], start: int, end: int, n: int, total: int, pr
     return {"title": str(answer.get("title") or "").strip(),
             "language": str(answer.get("language") or "").strip().lower()[:5],
             "last_section": last_section[:200], "items": items,
-            "missing": [k for k in range(first, last + 1) if k not in covered]}
+            "missing": [k for k in numbers if k not in covered]}
 
 
 # ── the profile ─────────────────────────────────────────────────────────────
@@ -566,15 +557,15 @@ def assemble(sentences: list[str], parts: list[dict]) -> tuple[dict, str]:
 
 
 def skipped_sentences(sentences: list[str], parts: list[dict]) -> list[dict]:
-    """The sentences the model did not take for instructions (headings, contents, examples), so that
-    the student can look through them too."""
-    kinds = {}
+    """The sentences not taken for instructions (headings, contents, examples), so that the student
+    can look through them too: by the model, or set aside by their look before it ("aside")."""
+    kinds = {k: {"aside"} for k in set_aside(sentences)}
     for part in parts:
         for item in part.get("items", []):
             for k in item["s"]:
                 kinds.setdefault(k, set()).add(str(item.get("type")))
-    return [{"n": k, "text": sentences[k - 1], "heading": "heading" in kinds.get(k, set())}
-            for k in range(1, len(sentences) + 1) if kinds.get(k) and kinds[k] <= {"heading", "none"}]
+    return [{"n": k, "text": sentences[k - 1], "heading": "heading" in kinds[k], "aside": kinds[k] == {"aside"}}
+            for k in range(1, len(sentences) + 1) if kinds.get(k) and kinds[k] <= {"heading", "none", "aside"}]
 
 
 # ── the job ─────────────────────────────────────────────────────────────────
@@ -603,12 +594,12 @@ def run(import_id: int):
             text = job.text
             done = list(saved_parts(job.partial))
         sentences = segments(text)
-        parts = group(sentences)
+        aside = set(set_aside(sentences))     # plainly no instructions: not worth the model's tokens
+        parts = group(sentences, numbers=[k for k in range(1, len(sentences) + 1) if k not in aside])
         _touch(import_id, status=RUNNING, stage=READING, parts_total=len(parts), parts_done=len(done), error="")
         for n in range(len(done) + 1, len(parts) + 1):
             previous = done[-1]["last_section"] if done else ""
-            start, end = parts[n - 1]
-            done.append(read_part(sentences, start, end, n, len(parts), previous, import_id))
+            done.append(read_part(sentences, parts[n - 1], n, len(parts), previous, import_id))
             _touch(import_id, partial={"v": PROMPT_VERSION, "parts": done}, parts_done=n, stage=READING)
             logger.info("methodology_part_read", import_id=import_id, part=n, total=len(parts),
                         items=len(done[-1]["items"]), missing=len(done[-1]["missing"]))
