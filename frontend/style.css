@@ -1554,3 +1554,4 @@ h3.dv-h { text-align: left; text-indent: var(--indent); }
 .fmt-ins li.skipped { grid-template-columns: 44px 1fr; }
 .fmt-ins li.skipped b { color: var(--fg-3); font-weight: 500; text-align: right; }
 .fmt-ins li.skipped.heading span { font-weight: 600; color: var(--fg); }
+.toc-check { margin: 0 0 14px; }

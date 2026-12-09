@@ -19,6 +19,7 @@ from app.services.report_outline import (
 )
 from app.services.course_pages import (
     calendar_rows, course_words, report_meta_value, supervisors, task_fields, task_heading_lines, wants_task_sheet,
+    wants_toc,
 )
 from app.services.templates import resolve_title_page
 
@@ -432,6 +433,16 @@ def add_table_of_contents(document, page_break=True):
     return placeholder
 
 
+def _drop_trailing_page_break(document):
+    """Removes the last paragraph if it is only a page break."""
+    last = document.element.body[-1]
+    if last.tag == qn('w:sectPr'):
+        last = last.getprevious()
+    if last is not None and last.tag == qn('w:p') and not "".join(last.itertext()).strip() \
+            and last.find('.//' + qn('w:br')) is not None:
+        last.getparent().remove(last)
+
+
 def start_numbered_section(document, size=None):
     """Essay / course work: the title page (task, calendar plan) and ЗМІСТ are counted
     but not numbered — numbers start with the first page after ЗМІСТ. A new section
@@ -723,17 +734,24 @@ def _build_document(report, images, student_name):
         add_task_sheet(document, report)
         add_calendar_plan(document, report)
         front_pages += 2
-    if style.numbers_from_body:
+    toc = wants_toc(report)
+    toc_placeholder = None
+    if toc and style.numbers_from_body:
         toc_placeholder = add_table_of_contents(document, page_break=False)
         start_numbered_section(document, style.page_number_pt)
-    else:
+    elif toc:
         toc_placeholder = add_table_of_contents(document)
+    elif style.numbers_from_body:
+        # the section break starts the new page itself: the page break before it would leave one blank
+        _drop_trailing_page_break(document)
+        start_numbered_section(document, style.page_number_pt)
 
     # Body starts after the front pages and the TOC page(s)
     blocks = list(iter_report_blocks(report, images))
-    toc_lines = 2 + sum(1 for b in blocks if isinstance(b, Heading))
     pages = PageEstimator(start_page=front_pages + 1)
-    pages.page += math.ceil(toc_lines * pages.line / pages.height)
+    if toc:
+        toc_lines = 2 + sum(1 for b in blocks if isinstance(b, Heading))
+        pages.page += math.ceil(toc_lines * pages.line / pages.height)
     toc_headings = []
 
     for block in blocks:
@@ -769,7 +787,8 @@ def _build_document(report, images, student_name):
             add_references(document, block.items)
             pages.text("\n".join(block.items))
 
-    fill_table_of_contents(toc_placeholder, toc_headings)
+    if toc_placeholder is not None:
+        fill_table_of_contents(toc_placeholder, toc_headings)
     return document
 
 

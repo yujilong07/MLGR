@@ -29,6 +29,11 @@ def is_course(report) -> bool:
     return (getattr(report, "kind", "") or "") == "course"
 
 
+def wants_toc(report) -> bool:
+    """ЗМІСТ is there unless the student took it away (meta.no_toc: labs often go without)."""
+    return not report_meta(report).get("no_toc")
+
+
 def wants_task_sheet(report) -> bool:
     """The task sheet and calendar plan follow the Ukrainian course-project methodology:
     Ukrainian ДСТУ works only."""
