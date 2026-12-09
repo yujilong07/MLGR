@@ -36,7 +36,7 @@ from app.services.profiles import KINDS, PRESETS, ProfileData
 
 logger = structlog.get_logger().bind(service="methodology")
 
-PROMPT_VERSION = "7"
+PROMPT_VERSION = "8"
 QUEUED, RUNNING, DONE, ERROR = "queued", "running", "done", "error"
 READING, CHECKING, WAITING = "reading", "checking", "waiting"
 STALE = timedelta(minutes=12)            # a part never takes that long: the job's process is gone
@@ -123,12 +123,13 @@ AUTO = {
     "appendix_letters": ("appendices lettered (Ukrainian without Ґ Є З І Ї Й О Ч Ь)", "Додатки позначаються літерами абетки (українська — без Ґ, Є, З, І, Ї, Й, О, Ч, Ь)."),
     "appendix_numbering": ("appendix parts/figures/tables/formulas A.1", "Підрозділи, рисунки, таблиці, формули додатка нумеруються з його літерою (А.1)."),
     "appendix_pages": ("appendices in page numbering", "Додатки входять до наскрізної нумерації сторінок."),
+    "thesis": ("thesis: abstract with page/table/figure/source/appendix counts and key words, task sheet counted as one page, chapter conclusions",
+               "Кваліфікаційна робота: РЕФЕРАТ з підрахунком сторінок, таблиць, рисунків, джерел і додатків, ключові слова великими літерами; аркуш завдання рахується як одна сторінка; «Висновки до розділу» в кінці розділів і в змісті."),
 }
 
 # what MLGR will do: name -> (for the model, for the student)
 PLANNED = {
     "checker": ("text checker: units, numbers, decimal comma, signs, references to figures/tables/sources and their order", "Буде в перевірці тексту (наступний етап): MLGR знайде такі місця й попередить."),
-    "diploma": ("thesis: abstract with counts, task sheet, chapter conclusions", "Буде з кваліфікаційною (дипломною) роботою: реферат з підрахунком, завдання, висновки до розділів."),
     "heading_level4": ("4th heading level", "Четвертий рівень нумерації (1.1.1.1) буде додано."),
     "figure_legend": ("explanatory data under a figure", "Окреме поле для пояснювальних даних рисунка буде додано."),
     "table_continuation": ("\"Continuation of table N\"", "Напис «Продовження таблиці …» буде додано; поки його можна вписати у Word."),

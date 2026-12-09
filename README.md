@@ -37,10 +37,11 @@ In Ukrainian, English or Italian, formatted the way that country expects.
 <tr>
 <td width="50%" valign="top">
 
-### 📝 Three kinds of work
+### 📝 Four kinds of work
 - **Лабораторна / практична** with the purpose of the work, steps and results
 - **Реферат** with an introduction and local numbering
 - **Курсова робота / проєкт** with a task sheet, calendar plan, abbreviations, three heading levels and appendices А, Б, В…
+- **Кваліфікаційна (дипломна) робота** with its title page, a task sheet numbered as one page, a РЕФЕРАТ whose pages, tables, figures, sources and appendices are counted for you, and «Висновки до розділу» in the contents
 - Title pages for **27 universities and colleges** and for **schools**, filled from your saved profile
 
 </td>

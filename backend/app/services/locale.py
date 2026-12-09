@@ -38,6 +38,7 @@ TEXT = {
         "goal": "Мета роботи", "introduction": "Вступ", "conclusions": "Висновки", "contents": "Зміст",
         "references": "Перелік посилань", "references_course": "Перелік джерел посилання",
         "abbreviations": "Скорочення та умовні познаки", "appendix": "Додаток",
+        "abstract": "Реферат", "section_conclusions": "Висновки до розділу",
         "figure": "Рисунок", "table": "Таблиця", "listing": "Лістинг",
         "section": "Розділ", "subsection": "Підрозділ", "item": "Пункт", "untitled": "Без назви",
         # ДСТУ 3008:2015: the Ukrainian alphabet without Ґ, Є, З, І, Ї, Й, О, Ч, Ь
@@ -48,6 +49,7 @@ TEXT = {
         "goal": "Aim", "introduction": "Introduction", "conclusions": "Conclusions", "contents": "Contents",
         "references": "References", "references_course": "References",
         "abbreviations": "Abbreviations", "appendix": "Appendix",
+        "abstract": "Abstract", "section_conclusions": "Conclusions to chapter",
         "figure": "Figure", "table": "Table", "listing": "Listing",
         "section": "Section", "subsection": "Subsection", "item": "Subsection", "untitled": "Untitled",
         "appendix_letters": LATIN_LETTERS,
@@ -57,6 +59,7 @@ TEXT = {
         "goal": "Obiettivo", "introduction": "Introduzione", "conclusions": "Conclusioni", "contents": "Indice",
         "references": "Bibliografia", "references_course": "Bibliografia",
         "abbreviations": "Abbreviazioni", "appendix": "Appendice",
+        "abstract": "Abstract", "section_conclusions": "Conclusioni del capitolo",
         "figure": "Figura", "table": "Tabella", "listing": "Listato",
         "section": "Sezione", "subsection": "Sottosezione", "item": "Paragrafo", "untitled": "Senza titolo",
         "appendix_letters": LATIN_LETTERS,
@@ -140,7 +143,8 @@ class DocLocale:
 
     def kind_rules(self, kind: str) -> "format_profiles.KindRules":
         kinds = self.profile.kinds
-        return kinds.get(kind) or kinds["lab"]
+        # a profile saved before the thesis kind existed: a thesis is laid out like a course work
+        return kinds.get(kind) or (kinds.get("course") if kind == "thesis" else None) or kinds["lab"]
 
     def caption(self, kind: str, number, title: str = "") -> str:
         """«Рисунок 1.2 – Назва», «Figura 1.2: Titolo», «Table 3. Results»."""

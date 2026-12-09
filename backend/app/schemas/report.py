@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal, Optional
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 Gender = Literal["m", "f"]
-Kind = Literal["lab", "essay", "course"]
+Kind = Literal["lab", "essay", "course", "thesis"]
 Level = Literal["university", "school"]
 EditorMode = Literal["form", "latex"]
 Language = Literal["uk", "en", "it"]

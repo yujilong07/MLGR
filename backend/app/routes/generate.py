@@ -141,7 +141,7 @@ def generate_introduction_endpoint(
         raise HTTPException(status_code=404, detail="Not found")
 
     essay_context = None
-    if report.kind in ("essay", "course"):
+    if report.kind in ("essay", "course", "thesis"):
         # The intro of an essay / a course work is written from the topic and what the sections cover
         essay_context = build_report_context(SimpleNamespace(
             kind=report.kind, level=report.level, title=report.title, discipline=report.discipline, goal="",

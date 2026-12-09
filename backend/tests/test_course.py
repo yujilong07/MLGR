@@ -192,7 +192,7 @@ def test_course_report_api(client, auth_headers):
     rid = r.json()["id"]
     r = client.patch(f"/reports/{rid}", headers=auth_headers, json={"meta": {"abbreviations": "КП – курсовий проєкт"}})
     assert r.json()["meta"] == {"abbreviations": "КП – курсовий проєкт"}
-    assert client.patch(f"/reports/{rid}", headers=auth_headers, json={"kind": "thesis"}).status_code == 422
+    assert client.patch(f"/reports/{rid}", headers=auth_headers, json={"kind": "dissertation"}).status_code == 422
 
 
 def test_image_in_a_level_three_item(client, auth_headers, report_id):

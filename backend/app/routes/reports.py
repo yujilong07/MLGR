@@ -102,7 +102,7 @@ def _apply_latex(session: Session, report: Report) -> list[str]:
     report.sections = parsed["sections"]
     report.conclusion = parsed["conclusion"]
     report.bibliography = parsed["bibliography"]
-    if report.kind in ("essay", "course"):
+    if report.kind in ("essay", "course", "thesis"):
         report.introduction = parsed["introduction"]
     else:
         report.goal = parsed["goal"]

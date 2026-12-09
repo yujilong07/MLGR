@@ -152,7 +152,7 @@ _LABELS = {
            "part_done": "Part {n}. What was done:", "language": "Language of the document: {name}"},
 }
 _KIND_NAMES_EN = {"lab": "laboratory / practical work", "essay": "essay",
-                  "course": "course work (course project)"}
+                  "course": "course work (course project)", "thesis": "bachelor's / master's thesis"}
 
 
 def _language(report) -> str:
@@ -310,7 +310,7 @@ def _report_header(report) -> str:
 
 
 _KIND_NAMES = {"lab": "лабораторна / практична робота", "essay": "реферат",
-               "course": "курсова робота (курсовий проєкт)"}
+               "course": "курсова робота (курсовий проєкт)", "thesis": "кваліфікаційна (дипломна) робота"}
 
 
 def report_section_blocks(report) -> list[str]:

@@ -61,6 +61,7 @@
             <button type="button" data-kind="lab" role="radio">Лабораторна / практична</button>
             <button type="button" data-kind="essay" role="radio">Реферат</button>
             <button type="button" data-kind="course" role="radio" class="uni-only">Курсова</button>
+            <button type="button" data-kind="thesis" role="radio" class="uni-only">Дипломна</button>
           </div>
           <p class="page-subtitle" id="kind-hint">Титулка, зміст і нумерація складуться автоматично</p>
         </div>
@@ -172,7 +173,7 @@
               </div>
             </div>
             <div class="form-row">
-              <div class="form-group">
+              <div class="form-group not-thesis">
                 <label for="f-discipline" data-uni="Дисципліна" data-school="Предмет">Дисципліна</label>
                 <input id="f-discipline" type="text" data-uni-ph="Алгоритми та структури даних" data-school-ph="Фізика">
               </div>
@@ -232,13 +233,34 @@
 
         <section class="card course-only" id="course-card">
           <div class="panel-head">
-            <h2 class="panel-title">Курсова: завдання і план</h2>
-            <div class="seg" role="radiogroup" aria-label="Курсовий проєкт чи робота" id="course-type-seg">
+            <h2 class="panel-title" id="course-card-title">Курсова: завдання і план</h2>
+            <div class="seg not-thesis" role="radiogroup" aria-label="Курсовий проєкт чи робота" id="course-type-seg">
               <button type="button" data-ct="project">Проєкт</button>
               <button type="button" data-ct="work">Робота</button>
             </div>
           </div>
           <div class="panel-body">
+            <div class="thesis-only form-stack" id="thesis-box">
+              <div class="form-row">
+                <div class="form-group"><label>Рівень вищої освіти</label>
+                  <div class="seg" role="radiogroup" aria-label="Рівень вищої освіти" id="degree-seg">
+                    <button type="button" data-degree="bachelor">Бакалавр</button>
+                    <button type="button" data-degree="master">Магістр</button>
+                  </div></div>
+                <div class="form-group"><label for="m-program">Освітня програма <span class="text-muted">— якщо є на титулці</span></label>
+                  <input id="m-program" type="text" placeholder="Комп’ютерні науки"></div>
+              </div>
+              <div class="form-row">
+                <div class="form-group"><label for="m-head">Завідувач кафедри <span class="text-muted">— «Допускається до захисту»</span></label>
+                  <input id="m-head" type="text" placeholder="Петров П. П."></div>
+                <div class="form-group"><label for="m-norm_control">Нормоконтроль <span class="text-muted">— необов’язково</span></label>
+                  <input id="m-norm_control" type="text" placeholder="доц. Сидоренко С. С."></div>
+              </div>
+              <div class="form-group"><label for="m-keywords">Ключові слова <span class="text-muted">— через кому; у рефераті стануть великими літерами</span></label>
+                <input id="m-keywords" type="text" placeholder="маршрутизація, транспортна задача, оптимізація"></div>
+              <div class="form-group"><label for="m-abstract">Реферат (анотація) <span class="text-muted">— об’єкт, мета, методи, результати; рядок обсягу (с., табл., рис., джерел, додатків) MLGR допише сам</span></label>
+                <textarea id="m-abstract" rows="4" placeholder="Об’єкт дослідження – ... Мета роботи – ... Методи дослідження – ... Отримані результати ..."></textarea></div>
+            </div>
             <div class="form-group ua-only">
               <label for="m-doc_code">Позначення документа <span class="text-muted">— якщо вимагає кафедра</span></label>
               <input id="m-doc_code" type="text" placeholder="ХНУРЕ.КП.186.01.ПЗ">
@@ -246,8 +268,8 @@
             <label class="check big ua-only"><input type="checkbox" id="m-task_sheet">
               Додати сторінки «Завдання» і «Календарний план» <span class="text-muted">— одразу після титулки</span></label>
             <div id="task-fields" class="form-stack hidden ua-only">
-              <div class="form-row three">
-                <div class="form-group"><label for="m-specialty">Спеціальність</label>
+              <div class="form-row three" id="task-row">
+                <div class="form-group" id="specialty-group"><label for="m-specialty">Спеціальність</label>
                   <input id="m-specialty" type="text" placeholder="186 «Видавництво та поліграфія»"></div>
                 <div class="form-group"><label for="m-year_of_study">Курс</label>
                   <input id="m-year_of_study" type="text" placeholder="2"></div>
