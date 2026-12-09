@@ -8,7 +8,8 @@ How a kind of work is laid out lives in one place — DocStyle below:
   essay   — numbered within the section (2.1), every section on a new page;
   course  — like essay, plus the course-project rules of the методичка: 2 blank lines
             after a section heading, 1 before a subsection, right margin 15 mm,
-            page numbers in 12 pt, numbering shown from the first page after ЗМІСТ.
+            page numbers in 12 pt, numbering shown from the first page after ЗМІСТ;
+  thesis  — like course, and a chapter may end with «Висновки до розділу N» (section["conclusions"]).
 
 Words (headings, default titles, appendix letters) come from the report's language and the
 layout (capitals, margins) from its formatting standard — services/locale.py. The course
@@ -43,7 +44,7 @@ class DocStyle:
 
 # Words of each kind of work: the front section and the reference list title
 _KIND_WORDS = {"lab": ("goal", "references"), "essay": ("introduction", "references"),
-               "course": ("introduction", "references_course")}
+               "course": ("introduction", "references_course"), "thesis": ("introduction", "references_course")}
 
 
 def doc_style(report) -> DocStyle:
@@ -64,7 +65,7 @@ def doc_style(report) -> DocStyle:
 
 def is_essay(report) -> bool:
     """Essay-like structure (ВСТУП, sections from a new page): essays and course works."""
-    return doc_style(report).kind in ("essay", "course")
+    return doc_style(report).kind in ("essay", "course", "thesis")
 
 
 def report_meta(report) -> dict:
@@ -255,6 +256,10 @@ def _iter_blocks(report, images=None):
         title = (section.get('title') or '').strip() or f'{words["section"]} {n}'
         yield heading(f"{n} {title}", new_page=True)
         yield from walk(section, str(idx), str(n), 1, style.local_numbering, str(n))
+        conclusions = section_conclusions(report, section)
+        if conclusions:          # unnumbered, at the level of a subsection, in ЗМІСТ too
+            yield heading(f"{words['section_conclusions']} {n}", level=2)
+            yield body(Text(conclusions))
 
     yield heading(words["conclusions"], new_page=True)
     yield body(Text(report.conclusion or ""))
@@ -273,3 +278,25 @@ def _iter_blocks(report, images=None):
         h.new_page = True
         yield h
         yield from walk(section, str(idx), letter, 1, True, letter)
+
+
+def section_conclusions(report, section) -> str:
+    """«Висновки до розділу N» of a thesis chapter; nothing for other kinds of work."""
+    if (getattr(report, "kind", "") or "") != "thesis" or not isinstance(section, dict):
+        return ""
+    return str(section.get("conclusions") or "").strip()
+
+
+def work_counts(report, images=None) -> dict:
+    """What the РЕФЕРАТ of a thesis counts, but the pages (the builders know them): figures, tables,
+    sources and appendices."""
+    counts = {"figures": 0, "tables": 0, "sources": 0}
+    for block in iter_report_blocks(report, images):
+        if isinstance(block, Figure):
+            counts["figures"] += 1
+        elif isinstance(block, Table):
+            counts["tables"] += 1
+        elif isinstance(block, References):
+            counts["sources"] = len(block.items)
+    counts["appendices"] = len(main_and_appendices(report.sections)[1])
+    return counts

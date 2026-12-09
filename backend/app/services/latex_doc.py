@@ -19,8 +19,10 @@ from app.services.content import (
     children, item_blocks, main_and_appendices, split_inline, table_header_rows, table_rows,
 )
 from app.services import locale as doc_locale
-from app.services.report_outline import doc_style, is_essay, is_where_line
-from app.services.course_pages import wants_toc
+from app.services.report_outline import doc_style, is_essay, is_where_line, section_conclusions
+from app.services.course_pages import (
+    abstract_counts_line, abstract_keywords, abstract_paragraphs, is_thesis, wants_toc,
+)
 from app.services.templates import resolve_title_page
 
 # ── text escaping ────────────────────────────────────────────────────────────
@@ -130,8 +132,13 @@ def to_latex_body(report, images=None) -> str:
         parts += [f"\\section*{{{words['goal']}}}", *_paragraphs(report.goal)]
 
     main, appendices = main_and_appendices(report.sections)
-    for idx, section in main:
+    for n, (idx, section) in enumerate(main, start=1):
         parts += _item_to_latex(section, str(idx), 1, by_path, where_flush)
+        conclusions = section_conclusions(report, section)
+        if conclusions:
+            title = f"{words['section_conclusions']} {n}"
+            parts += [f"\\subsection*{{{title}}}\n\\addcontentsline{{toc}}{{subsection}}{{{title}}}",
+                      *_paragraphs(conclusions)]
 
     parts += [f"\\section*{{{words['conclusions']}}}", *_paragraphs(report.conclusion)]
 
@@ -176,6 +183,8 @@ _NOISE = re.compile(
     r"bigskip|medskip|smallskip|hfill|vfill|indent|par(?![a-z]))\b\s*"
     r"|\\(label|vspace\*?|hspace\*?|addcontentsline|setcounter|thispagestyle|pagestyle)\s*(\{[^{}]*\}\s*)+"
 )
+_CHAPTER_CONCLUSIONS = re.compile(r"(висновки до розділу|conclusions to chapter|conclusioni del capitolo)\s*\d*\.?$",
+                                  re.I)
 _FORMAT_CMDS = ("textbf", "textit", "emph", "underline", "texttt", "textrm", "textsc", "textsf", "mbox", "text")
 
 
@@ -310,6 +319,13 @@ class _Parser:
         return self._deepest()[1]
 
     def add_block(self, block):
+        if self.target == "chapter_conclusions":
+            section = self.sections[-1]
+            if block["type"] == "text":
+                section["conclusions"] = "\n".join(filter(None, [section.get("conclusions", ""), block["text"]]))
+            else:
+                self.warn("У висновках до розділу — лише текст; решту пропущено")
+            return
         item = self.current_item()
         if item is not None:
             if block["type"] == "text" and item["blocks"] and item["blocks"][-1]["type"] == "text":
@@ -338,6 +354,12 @@ class _Parser:
     def heading(self, level, starred, title_src):
         title = self.text_to_plain(title_src)
         special = _SPECIAL_TITLES.get(title.strip().lower().rstrip("."))
+        if self.target == "chapter_conclusions":
+            self.target = "section"
+        if level == 2 and self.kind == "thesis" and self.sections and self.target == "section" \
+                and not self.in_appendix and _CHAPTER_CONCLUSIONS.match(title.strip()):
+            self.target = "chapter_conclusions"      # «Висновки до розділу N»: the chapter's own field
+            return
         if level == 1 and special:
             if special in ("goal", "introduction"):
                 self.target = "front"
@@ -538,7 +560,7 @@ class _Parser:
         return {
             "sections": sections,
             "abbreviations": "\n".join(l for l in self.abbreviations if l.strip()),
-            "goal" if self.kind not in ("essay", "course") else "introduction": front,
+            "goal" if self.kind not in ("essay", "course", "thesis") else "introduction": front,
             "conclusion": "\n".join(l for l in self.conclusion if l.strip()),
             "bibliography": self.references,
             "figures": self.figures,
@@ -704,6 +726,24 @@ def _locale_values(report) -> dict:
     }
 
 
+def _abstract_tex(report, body: str) -> str:
+    """РЕФЕРАТ of a thesis, counted from the LaTeX itself; the pages are \\pageref to the end."""
+    appendix = body.split("\\appendix", 1)
+    counts = {
+        "pages": 987654,
+        "figures": len(re.findall(r"\\begin\{figure\*?\}", body)),
+        "tables": len(re.findall(r"\\begin\{table\*?\}", body)),
+        "sources": len(re.findall(r"\\bibitem\b", body)),
+        "appendices": len(re.findall(r"\\section\*?\s*\{", appendix[1])) if len(appendix) > 1 else 0,
+    }
+    line = escape_text(abstract_counts_line(report, counts)).replace("987654", "\\pageref{mlgr-end}")
+    title = doc_locale.of_report(report).text["abstract"]
+    keywords = abstract_keywords(report)
+    return ("\\thispagestyle{empty}\n\\begin{center}\\textbf{" + escape_text(title.upper()) + "}\\end{center}\n\n"
+            + line + "\n\n" + (escape_text(keywords) + "\n\n" if keywords else "")
+            + "\n\n".join(inline_to_latex(p) for p in abstract_paragraphs(report)) + "\n\\clearpage\n")
+
+
 def build_tex_document(report, body: str) -> str:
     style = doc_style(report)          # the kind's rules from the report's format profile
     after = style.h1_space_after
@@ -725,8 +765,9 @@ def build_tex_document(report, body: str) -> str:
         preamble + "\n\\begin{document}\n" + title
         # the title page counts as page 1 (titlepage resets the counter)
         + "\\setcounter{page}{2}\n"
+        + (_abstract_tex(report, body) if is_thesis(report) else "")
         + ("\\thispagestyle{empty}\n\\tableofcontents\n\\clearpage\n\n" if wants_toc(report) else "\n")
-        + body + "\n\\end{document}\n"
+        + body + ("\n\\label{mlgr-end}" if is_thesis(report) else "") + "\n\\end{document}\n"
     )
 
 

@@ -8,7 +8,13 @@ PDF builders only draw it. Everything comes from report.meta:
     specialty, year_of_study, semester, student_full_dative ("Петренку Олегу Олеговичу"),
     deadline, input_data, contents, graphics, issue_date
     calendar         [{"stage": "...", "deadline": "...", "note": "...", "sub": false}]
-    abbreviations    "Термін – пояснення" lines (СКОРОЧЕННЯ ТА УМОВНІ ПОЗНАКИ)"""
+    abbreviations    "Термін – пояснення" lines (СКОРОЧЕННЯ ТА УМОВНІ ПОЗНАКИ)
+
+A qualification work (кваліфікаційна, дипломна робота, kind "thesis") has the same pages and more:
+    degree           "bachelor" (default) | "master"
+    program          освітня програма; head (завідувач кафедри), norm_control (нормоконтроль)
+    abstract, keywords   РЕФЕРАТ: its text and the key words; the counts line is made here
+The task sheet of a thesis counts as one page (it is one sheet, printed on both sides)."""
 
 from app.services import locale as doc_locale
 
@@ -26,7 +32,18 @@ def report_meta_value(report, key) -> str:
 
 
 def is_course(report) -> bool:
-    return (getattr(report, "kind", "") or "") == "course"
+    """A course work, or a thesis: both have the task sheet and the calendar plan."""
+    return (getattr(report, "kind", "") or "") in ("course", "thesis")
+
+
+def is_thesis(report) -> bool:
+    return (getattr(report, "kind", "") or "") == "thesis"
+
+
+def task_sheet_as_one_page(report) -> bool:
+    """«Аркуш завдання до кваліфікаційних робіт в загальній нумерації сторінок враховується як одна
+    сторінка»: the task and the calendar plan on its back are numbered as one page."""
+    return is_thesis(report) and wants_task_sheet(report)
 
 
 def wants_toc(report) -> bool:
@@ -49,8 +66,39 @@ _COURSE_TITLES = {
 }
 
 
+_THESIS_TITLES = {
+    "en": {"bachelor": "BACHELOR’S THESIS", "master": "MASTER’S THESIS"},
+    "it": {"bachelor": "TESI DI LAUREA", "master": "TESI DI LAUREA MAGISTRALE"},
+}
+_DEGREE_UK = {"bachelor": "перший (бакалаврський)", "master": "другий (магістерський)"}
+_DEGREE_EN = {"bachelor": "Bachelor", "master": "Master"}
+
+
+def degree(report) -> str:
+    return "master" if report_meta(report).get("degree") == "master" else "bachelor"
+
+
+def degree_line(report) -> str:
+    """«рівень вищої освіти: перший (бакалаврський)» on the title page of a thesis."""
+    language = doc_locale.of_report(report).language
+    if language == "uk":
+        return f"рівень вищої освіти: {_DEGREE_UK[degree(report)]}"
+    if language == "it":
+        return "Laurea magistrale" if degree(report) == "master" else "Laurea triennale"
+    return f"Degree: {_DEGREE_EN[degree(report)]}"
+
+
 def course_words(report) -> dict:
     language = doc_locale.of_report(report).language
+    if is_thesis(report):
+        if language in _THESIS_TITLES:
+            title = _THESIS_TITLES[language][degree(report)]
+            hint = "(titolo della tesi)" if language == "it" else "(title of the thesis)"
+            return {"title": title, "task_title": title, "genitive": "", "noun": "", "finished": "",
+                    "topic_hint": hint}
+        return {"title": "КВАЛІФІКАЦІЙНА РОБОТА", "task_title": "НА КВАЛІФІКАЦІЙНУ РОБОТУ",
+                "genitive": "кваліфікаційної роботи", "noun": "роботи", "finished": "закінченої роботи",
+                "topic_hint": "(тема роботи)"}
     course_type = "work" if report_meta(report).get("course_type") == "work" else "project"
     if language in _COURSE_TITLES:
         title, hint = _COURSE_TITLES[language][course_type]
@@ -136,3 +184,51 @@ DEFAULT_CALENDAR = [
     {"stage": "Оформлення пояснювальної записки", "sub": False},
     {"stage": "Захист курсового проєкту", "sub": False},
 ]
+
+
+# ── РЕФЕРАТ of a thesis ──────────────────────────────────────────────────────
+
+def _plural_uk(n: int, one: str, few: str, many: str) -> str:
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    return few if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else many
+
+
+def abstract_counts_line(report, counts: dict) -> str:
+    """«Кваліфікаційна робота: 75 с., 8 табл., 15 рис., 45 джерел, 1 додаток.» (ДСТУ 3008:2015: the
+    volume, figures, tables, sources, appendices). counts: pages, tables, figures, sources, appendices;
+    a count of none is left out, the pages never."""
+    language = doc_locale.of_report(report).language
+    pages, tables, figures = counts.get("pages", 0), counts.get("tables", 0), counts.get("figures", 0)
+    sources, appendices = counts.get("sources", 0), counts.get("appendices", 0)
+    if language == "uk":
+        head, parts = "Кваліфікаційна робота", [f"{pages} с."]
+        parts += [f"{tables} табл."] if tables else []
+        parts += [f"{figures} рис."] if figures else []
+        parts += [f"{sources} {_plural_uk(sources, 'джерело', 'джерела', 'джерел')}"] if sources else []
+        parts += [f"{appendices} {_plural_uk(appendices, 'додаток', 'додатки', 'додатків')}"] if appendices else []
+    elif language == "it":
+        head, parts = "Tesi", [f"{pages} pp."]
+        parts += [f"{tables} {'tabella' if tables == 1 else 'tabelle'}"] if tables else []
+        parts += [f"{figures} {'figura' if figures == 1 else 'figure'}"] if figures else []
+        parts += [f"{sources} {'fonte' if sources == 1 else 'fonti'}"] if sources else []
+        parts += [f"{appendices} {'appendice' if appendices == 1 else 'appendici'}"] if appendices else []
+    else:
+        head, parts = "Thesis", [f"{pages} p."]
+        parts += [f"{tables} table{'s' if tables != 1 else ''}"] if tables else []
+        parts += [f"{figures} figure{'s' if figures != 1 else ''}"] if figures else []
+        parts += [f"{sources} reference{'s' if sources != 1 else ''}"] if sources else []
+        parts += [f"{appendices} appendi{'ces' if appendices != 1 else 'x'}"] if appendices else []
+    line = f"{head}: {', '.join(parts)}"
+    return line if line.endswith(".") else line + "."      # «… 12 с.», not «12 с..»
+
+
+def abstract_keywords(report) -> str:
+    """The key words in capitals, as ДСТУ 3008:2015 wants them."""
+    words = " ".join(str(report_meta(report).get("keywords") or "").split())
+    return words.upper()
+
+
+def abstract_paragraphs(report) -> list[str]:
+    text = str(report_meta(report).get("abstract") or "")
+    return [line.strip() for line in text.replace("\r\n", "\n").split("\n") if line.strip()]

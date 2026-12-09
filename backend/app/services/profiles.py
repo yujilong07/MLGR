@@ -14,7 +14,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Family = Literal["dstu", "it", "intl"]
-KINDS = ("lab", "essay", "course")
+KINDS = ("lab", "essay", "course", "thesis")
 
 
 class LayoutSpec(BaseModel):
@@ -102,8 +102,16 @@ class ProfileData(BaseModel):
 
     family: Family
     layout: LayoutSpec
-    kinds: dict[Literal["lab", "essay", "course"], KindRules]
+    kinds: dict[Literal["lab", "essay", "course", "thesis"], KindRules]
     source: Optional[Source] = None
+
+    @field_validator("kinds", mode="before")
+    @classmethod
+    def _thesis_like_course(cls, value):
+        """A profile saved before the thesis kind existed: a thesis is laid out like its course work."""
+        if isinstance(value, dict) and "thesis" not in value and "course" in value:
+            value = {**value, "thesis": value["course"]}
+        return value
 
     @field_validator("kinds")
     @classmethod
@@ -133,7 +141,8 @@ PRESETS: dict[str, ProfileData] = {
                           justify=True, h1_upper=True, h1_align="center", sub_indent=True, h3_italic=False,
                           caption_sep=" – ", table_caption_align="left", page_number="top-right",
                           code_pt=12, table_pt=12, hint_pt=10, reference_format="{n}. {text}"),
-        kinds={"lab": KindRules(**_LAB), "essay": KindRules(**_ESSAY), "course": KindRules(**_COURSE_DSTU)},
+        kinds={"lab": KindRules(**_LAB), "essay": KindRules(**_ESSAY), "course": KindRules(**_COURSE_DSTU),
+               "thesis": KindRules(**_COURSE_DSTU)},
     ),
     "it": ProfileData(
         family="it",
@@ -141,7 +150,8 @@ PRESETS: dict[str, ProfileData] = {
                           justify=True, h1_upper=False, h1_align="left", sub_indent=False, h3_italic=False,
                           caption_sep=": ", table_caption_align="center", page_number="bottom-center",
                           code_pt=10, table_pt=11, hint_pt=9, reference_format="[{n}] {text}"),
-        kinds={"lab": KindRules(**_LAB), "essay": KindRules(**_ESSAY), "course": KindRules(**_COURSE)},
+        kinds={"lab": KindRules(**_LAB), "essay": KindRules(**_ESSAY), "course": KindRules(**_COURSE),
+               "thesis": KindRules(**_COURSE)},
     ),
     "intl": ProfileData(
         family="intl",
@@ -149,7 +159,8 @@ PRESETS: dict[str, ProfileData] = {
                           justify=False, h1_upper=False, h1_align="center", sub_indent=False, h3_italic=True,
                           caption_sep=". ", table_caption_align="left", page_number="top-right",
                           code_pt=10, table_pt=11, hint_pt=9, reference_format="[{n}] {text}"),
-        kinds={"lab": KindRules(**_LAB), "essay": KindRules(**_ESSAY), "course": KindRules(**_COURSE)},
+        kinds={"lab": KindRules(**_LAB), "essay": KindRules(**_ESSAY), "course": KindRules(**_COURSE),
+               "thesis": KindRules(**_COURSE)},
     ),
 }
 

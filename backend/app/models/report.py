@@ -7,7 +7,8 @@ from sqlalchemy.dialects.postgresql import JSON
 class Report(SQLModel,table = True):
     id: Optional[int] = Field(default=None, primary_key=True)
     user_id: int = Field(foreign_key="user.id")
-    # "lab" — лабораторна / практична, "essay" — реферат, "course" — курсова робота / проєкт
+    # "lab" — лабораторна / практична, "essay" — реферат, "course" — курсова робота / проєкт,
+    # "thesis" — кваліфікаційна (дипломна) робота
     kind: str = Field(default="lab", max_length=8)
     # "university" (also college) or "school" — picks the title page template (services/templates.py)
     level: str = Field(default="university", max_length=16)

@@ -15,10 +15,11 @@ from app.services.content import split_inline
 from app.services.math_render import FormulaError, latex_to_omml
 from app.services.report_outline import (
     Figure, Formula, Heading, Listing, References, Table, Text,
-    doc_style, is_where_line, iter_report_blocks, text_lines,
+    doc_style, is_where_line, iter_report_blocks, text_lines, work_counts,
 )
 from app.services.course_pages import (
-    calendar_rows, course_words, report_meta_value, supervisors, task_fields, task_heading_lines, wants_task_sheet,
+    abstract_counts_line, abstract_keywords, abstract_paragraphs, calendar_rows, course_words, is_thesis,
+    report_meta_value, supervisors, task_fields, task_heading_lines, task_sheet_as_one_page, wants_task_sheet,
     wants_toc,
 )
 from app.services.templates import resolve_title_page
@@ -422,6 +423,53 @@ def add_calendar_plan(document, report):
     document.add_page_break()
 
 
+END_BOOKMARK = "_TocEnd"          # the end of the document: its page is the number of pages
+_PAGES_MARK = "\u2063987654\u2063"  # where the counts line of the РЕФЕРАТ takes the pages field
+
+
+def _bookmark(paragraph, name, bm_id):
+    start = OxmlElement('w:bookmarkStart')
+    start.set(qn('w:id'), str(bm_id))
+    start.set(qn('w:name'), name)
+    end = OxmlElement('w:bookmarkEnd')
+    end.set(qn('w:id'), str(bm_id))
+    paragraph._p.append(start)
+    paragraph._p.append(end)
+
+
+def add_abstract(document, report, counts, pages_estimate):
+    """РЕФЕРАТ of a thesis: the counts line (its pages a PAGEREF to the end of the document, so Word
+    and the PDF layout give the real number), the key words, the text."""
+    title = _loc().text["abstract"]
+    _centered(document, title.upper() if _layout().h1_upper else title, bold=True)
+    _centered(document, "")
+    line = abstract_counts_line(report, {**counts, "pages": _PAGES_MARK})
+    before, _, after = line.partition(_PAGES_MARK)
+    p = document.add_paragraph()
+    set_font(p.add_run(before))
+    _add_field(p, f'PAGEREF {END_BOOKMARK} \\h', str(pages_estimate))
+    set_font(p.add_run(after))
+    keywords = abstract_keywords(report)
+    if keywords:
+        set_font(document.add_paragraph().add_run(keywords))
+    for text in abstract_paragraphs(report):
+        add_paragraph_text(document, text)
+    document.add_page_break()
+
+
+def count_task_sheet_as_one_page(document):
+    """The calendar plan is the back of the task sheet: numbering goes on from it as from page 3
+    (title 1, the task sheet 2). A section that restarts at 3 begins after the plan."""
+    _drop_trailing_page_break(document)
+    section = document.add_section(WD_SECTION.NEW_PAGE)
+    number_type = OxmlElement('w:pgNumType')
+    number_type.set(qn('w:start'), '3')
+    successors = {qn(t) for t in ('w:cols', 'w:formProt', 'w:vAlign', 'w:noEndnote', 'w:titlePg',
+                                    'w:textDirection', 'w:bidi', 'w:rtlGutter', 'w:docGrid',
+                                    'w:printerSettings', 'w:sectPrChange')}
+    _insert_before_successors(section._sectPr, number_type, successors)
+
+
 def add_table_of_contents(document, page_break=True):
     """Adds the ЗМІСТ title and returns a placeholder paragraph; entries are filled in by
     fill_table_of_contents() once the body is built and heading pages are known."""
@@ -454,6 +502,8 @@ def start_numbered_section(document, size=None):
                 p._p.remove(r)
     first.different_first_page_header_footer = False
     body = document.add_section(WD_SECTION.NEW_PAGE)
+    for restart in body._sectPr.findall(qn('w:pgNumType')):    # copied from a section before: go on
+        body._sectPr.remove(restart)
     body.header.is_linked_to_previous = False
     body.footer.is_linked_to_previous = False
     body.different_first_page_header_footer = False
@@ -733,7 +783,15 @@ def _build_document(report, images, student_name):
     if wants_task_sheet(report):
         add_task_sheet(document, report)
         add_calendar_plan(document, report)
-        front_pages += 2
+        if task_sheet_as_one_page(report):
+            count_task_sheet_as_one_page(document)
+            front_pages += 1
+        else:
+            front_pages += 2
+    abstract = None
+    if is_thesis(report):
+        abstract = document.paragraphs[-1] if document.paragraphs else None
+        front_pages += 1
     toc = wants_toc(report)
     toc_placeholder = None
     if toc and style.numbers_from_body:
@@ -789,7 +847,25 @@ def _build_document(report, images, student_name):
 
     if toc_placeholder is not None:
         fill_table_of_contents(toc_placeholder, toc_headings)
+    if is_thesis(report):
+        _bookmark(document.paragraphs[-1], END_BOOKMARK, 999999)
+        _insert_abstract(document, report, images, abstract, pages.page)
     return document
+
+
+def _insert_abstract(document, report, images, after, pages_estimate):
+    """The РЕФЕРАТ goes before ЗМІСТ, but counts what follows it: built at the end, then moved."""
+    body = document.element.body
+    first_new = len(body) - (1 if body[-1].tag == qn('w:sectPr') else 0)
+    add_abstract(document, report, work_counts(report, images), pages_estimate)
+    added = [el for el in list(body)[first_new:] if el.tag != qn('w:sectPr')]
+    anchor = after._p if after is not None else None
+    for el in added:
+        if anchor is None:
+            body.insert(0, el)
+        else:
+            anchor.addnext(el)
+        anchor = el
 
 
 def build_report_docx(report, images=None, student_name="", out_dir=None):
