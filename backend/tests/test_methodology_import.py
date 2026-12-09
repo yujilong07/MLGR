@@ -11,7 +11,7 @@ from app.models.report import MethodologyImport
 from app.services import methodology_import as mi
 import re
 
-from app.services.methodology_text import TextError, extract_text, group, segments
+from app.services.methodology_text import TextError, extract_text, group, segments, set_aside
 
 RULES = ["Поля: праве – 1,5 см, ліве – 3 см, верхнє – 2,5 см, нижнє – 2 см.",
          "Шрифт Times New Roman, кегль 14, інтервал 1,5.",
@@ -42,8 +42,26 @@ def test_sentences_hold_the_whole_text():
     assert segments("Іванов І. І. Економіка. Київ : вид-во ім. Шевченка, 2020. С. 5.") == [
         "Іванов І. І. Економіка.", "Київ : вид-во ім. Шевченка, 2020.", "С. 5."]
     parts = group(sentences, limit=3000)
-    assert parts[0][0] == 0 and parts[-1][1] == len(sentences)
-    assert all(a[1] == b[0] for a, b in zip(parts, parts[1:]))                  # no sentence left out
+    assert len(parts) > 1 and [k for part in parts for k in part] == list(range(1, len(sentences) + 1))
+    assert group(sentences, numbers=[2, 5, 9]) == [[2, 5, 9]]
+
+
+NOT_RULES = ["1 Загальні положення ........................................ 5",            # contents
+             "Іванов І. І. Основи економіки : навч. посіб. Харків : ХНУРЕ, 2020. 240 с.",  # a sample entry
+             "УДК 378.14",                                                                 # the imprint
+             "12",                                                                         # a page number
+             "Затверджено кафедрою, протокол № 5 від 12.04.2022."]
+KEPT = ["1 ЗАГАЛЬНІ ВИМОГИ",                                                  # a heading
+        "Список джерел оформлюють за ДСТУ 8302:2015, наприклад: Іванов І. І.",  # a rule beside a sample
+        "Номери сторінок ставлять у правому верхньому куті.",
+        "Рисунки нумерують у межах розділу."]
+
+
+def test_plain_non_instructions_are_set_aside():
+    assert set_aside(NOT_RULES) == [1, 2, 3, 4, 5]
+    assert set_aside(KEPT) == []
+    # a short piece of a sample between two others goes with them
+    assert set_aside([NOT_RULES[1], "Вісник ХНУРЕ.", NOT_RULES[1], KEPT[2]]) == [1, 2, 3]
 
 
 def test_text_of_docx_and_pdf():
@@ -146,7 +164,7 @@ def test_every_sentence_gets_an_answer(monkeypatch):
         return {"items": [_item(13, "student")]}         # 14 forgotten again, twice; a second 13 is not taken
 
     monkeypatch.setattr(mi, "_ask", fake)
-    result = mi.read_part(SENTENCES, 10, 14, 2, 5, "Вступ")
+    result = mi.read_part(SENTENCES, list(range(11, 15)), 2, 5, "Вступ")
     assert [i["s"] for i in result["items"]] == [[11], [12], [13]] and result["missing"] == [14]
     assert result["last_section"] == RULES[2]
     assert "Part 2 of 5. The previous part ended in the section «Вступ»." in prompts[0]
@@ -170,7 +188,7 @@ def test_no_rule_on_a_rule_is_asked_about_again(monkeypatch):
                           _item(4, "student")]}
 
     monkeypatch.setattr(mi, "_ask", fake)
-    result = mi.read_part(sentences, 0, 4, 1, 1)
+    result = mi.read_part(sentences, [1, 2, 3, 4], 1, 1)
     assert "[1] " in prompts[1] and "[4] " in prompts[1] and "[2] " not in prompts[1]   # 2 reads as no rule
     assert sorted((i["s"], i["type"]) for i in result["items"]) == [
         ([1], "auto"), ([2], "info"), ([3], "info"), ([4], "student")]
@@ -187,7 +205,7 @@ def test_an_answer_cut_off_is_read_in_halves(monkeypatch):
         return {"items": [_item(k, "student") for k in numbers]}       # no "info": nothing to recheck
 
     monkeypatch.setattr(mi, "_ask", fake)
-    result = mi.read_part(SENTENCES, 0, 10, 1, 1)
+    result = mi.read_part(SENTENCES, list(range(1, 11)), 1, 1)
     assert result["missing"] == [] and sorted(k for i in result["items"] for k in i["s"]) == list(range(1, 11))
     assert asked == [list(range(1, 11)), [1, 2, 3, 4, 5], [1, 2], [3, 4, 5], [6, 7, 8, 9, 10], [6, 7], [8, 9, 10]]
 
@@ -249,6 +267,19 @@ def test_upload_read_and_save(client, auth_headers, inline_jobs):
     assert again["status"] == "done" and again["profile"] == job["profile"] and len(inline_jobs) == 1
 
 
+def test_what_is_set_aside_is_not_read_but_listed(client, auth_headers, inline_jobs):
+    created = _upload(client, auth_headers, _docx(KEPT + NOT_RULES + RULES))
+    job = client.get(f"/profiles/imports/{created.json()['id']}", headers=auth_headers).json()
+    assert job["status"] == "done"
+    asked = "\n".join(inline_jobs)
+    assert "УДК" not in asked and "навч. посіб" not in asked and RULES[0] in asked and KEPT[0] in asked
+    sentences = segments(extract_text(_docx(KEPT + NOT_RULES + RULES), "mv.docx")[0])
+    skipped = client.get(f"/profiles/imports/{job['id']}/skipped", headers=auth_headers).json()
+    aside = [s["text"] for s in skipped if s["aside"]]
+    assert aside == [s for k, s in enumerate(sentences, 1) if k in set_aside(sentences)] and len(aside) >= 5
+    assert job["profile"]["source"]["sentences"] == len(sentences)
+
+
 def test_upload_errors(client, auth_headers, inline_jobs, monkeypatch):
     assert _upload(client, auth_headers, b"plain text", "a.txt").status_code == 422
 
@@ -273,7 +304,7 @@ def test_upload_errors(client, auth_headers, inline_jobs, monkeypatch):
 
 def test_a_lost_job_goes_on_from_its_last_part(engine, inline_jobs, monkeypatch):
     text = "\n".join(RULES * 400)                       # several parts
-    total = len(group(segments(text)))
+    total = len(group(segments(text)))           # no sentence of the rules is set aside
     first = {"language": "uk", "last_section": "", "missing": [], "items": [_item(1, "info", text="Перша частина.")]}
     with Session(engine) as session:
         job = MethodologyImport(user_id=1, text_hash="x", text=text, status=mi.RUNNING, parts_total=total,
