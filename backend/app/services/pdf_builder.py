@@ -17,6 +17,7 @@ from app.services.content import split_inline
 from app.services.math_render import FormulaError, latex_to_svg
 from app.services.course_pages import (
     calendar_rows, course_words, report_meta_value, supervisors, task_fields, task_heading_lines, wants_task_sheet,
+    wants_toc,
 )
 from app.services.report_outline import (
     Figure, Formula, Heading, Listing, References, Table, Text,
@@ -319,8 +320,8 @@ def _build_html(report, images):
         f'<body class="{classes}">'
         + _title_page(report)
         + (_task_pages(report) if wants_task_sheet(report) else '')
-        + f'<section class="toc"><p class="toc-title">{escape(contents.upper() if loc.layout.h1_upper else contents)}</p>'
-        + ''.join(toc) + '</section>'
+        + (f'<section class="toc"><p class="toc-title">{escape(contents.upper() if loc.layout.h1_upper else contents)}</p>'
+           + ''.join(toc) + '</section>' if wants_toc(report) else '')
         + ''.join(body)
         + '</body></html>'
     )

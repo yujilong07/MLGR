@@ -20,6 +20,7 @@ from app.services.content import (
 )
 from app.services import locale as doc_locale
 from app.services.report_outline import doc_style, is_essay, is_where_line
+from app.services.course_pages import wants_toc
 from app.services.templates import resolve_title_page
 
 # ── text escaping ────────────────────────────────────────────────────────────
@@ -722,7 +723,9 @@ def build_tex_document(report, body: str) -> str:
     title = _title_page_tex(report)
     return (
         preamble + "\n\\begin{document}\n" + title
-        + "\\setcounter{page}{2}\n\\thispagestyle{empty}\n\\tableofcontents\n\\clearpage\n\n"
+        # the title page counts as page 1 (titlepage resets the counter)
+        + "\\setcounter{page}{2}\n"
+        + ("\\thispagestyle{empty}\n\\tableofcontents\n\\clearpage\n\n" if wants_toc(report) else "\n")
         + body + "\n\\end{document}\n"
     )
 

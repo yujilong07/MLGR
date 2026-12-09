@@ -439,11 +439,13 @@ function titlePageHtml(doc, editAttr, editable) {
     `<span class="dv-names dv-text" ${editAttr('doc|teacher', 'посада Прізвище І. Б. (кожен з нового рядка)', 'paras')}>${mathParas(doc.teacher)}</span>`;
   const cw = courseWords(doc.meta, loc.lang);
   const dept = (doc.department || '').trim();
+  const fac = (doc.faculty || '').trim();
   const computed = {
     course_title: cw.title, topic_hint: cw.topic_hint, doc_code: doc.meta?.doc_code || '',
     course_label: cw.title.charAt(0) + cw.title.slice(1).toLowerCase(),
     academic_year: academicYear(doc.work_date), date_line: (doc.work_date || '').trim() || year,
     department_of: !dept || /^(department|dept)/i.test(dept) ? dept : `Department of ${dept}`,
+    faculty_of: !fac || /^faculty/i.test(fac) ? fac : `Faculty of ${fac}`,
   };
   const city = editable || doc.city ? field('city') : '';
 
@@ -582,7 +584,7 @@ async function openProfileModal() {
           <div class="form-group"><label>${school ? 'Клас' : 'Група'}</label><input name="group" value="${esc(p.group || '')}" placeholder="${school ? '9-А' : 'КНТ-22-1'}"></div>
         </div>
         <div class="form-row pf-uni ${school ? 'hidden' : ''}">
-          <div class="form-group"><label>Факультет</label><input name="faculty" value="${esc(p.faculty || '')}" placeholder="Комп’ютерних наук"></div>
+          <div class="form-group"><label>Факультет</label><input name="faculty" value="${esc(p.faculty || '')}" placeholder="комп’ютерних наук"></div>
           <div class="form-group"><label>Кафедра</label><input name="department" value="${esc(p.department || '')}" placeholder="штучного інтелекту"></div>
         </div>
         <div class="form-row">
@@ -1068,6 +1070,11 @@ async function initEditor() {
   document.getElementById('f-standard')?.addEventListener('change', e => chooseFormat(e.target.value));
   document.getElementById('btn-fmt')?.addEventListener('click', () => openFormatEditor());
   document.getElementById('btn-import')?.addEventListener('click', openImportDialog);
+  // ЗМІСТ can be taken away (labs often go without); kept in the report's meta
+  document.getElementById('f-toc')?.addEventListener('change', e => {
+    if (e.target.checked) delete courseMeta.no_toc; else courseMeta.no_toc = true;
+    refreshLive();
+  });
   loadOwnProfiles();
   document.getElementById('f-institution')?.addEventListener('change', e => {
     const city = document.getElementById('f-city');
@@ -1830,6 +1837,8 @@ async function loadReport(id) {
 
     sections = toEditableSections(r.sections);
     courseMeta = r.meta && typeof r.meta === 'object' ? { ...r.meta } : {};
+    const tocBox = document.getElementById('f-toc');
+    if (tocBox) tocBox.checked = !courseMeta.no_toc;
     fillCourseCard();
     reportImages = imgs || [];
     setMode(r.editor_mode === 'latex' ? 'latex' : 'form');
@@ -3624,12 +3633,13 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
   ];
 
   return titlePage
-    + (course && meta.task_sheet && loc.ua ? taskSheetsHtml(doc) : '') + `
+    + (course && meta.task_sheet && loc.ua ? taskSheetsHtml(doc) : '')
+    + (meta.no_toc ? '' : `
       <section class="dv-sheet dv-toc ${sheet.cls}" style="${sheet.style}" lang="${loc.lang}">
         <p class="dv-toc-title">${esc(up(T.contents))}</p>
         ${tocRows.map(([t, l, path, num, isApp]) => `<p class="dv-toc-row l${l}"><span ${path !== undefined ? `data-toc-path="${path}" data-num="${num}" data-app="${isApp ? 1 : ''}"` : ''}>${esc(t)}</span><i></i></p>`).join('')}
         <p class="dv-note">Зміст складається автоматично; номери сторінок з'являться в документі (вкладка PDF).</p>
-      </section>
+      </section>`) + `
       <section class="dv-sheet dv-body ${sheet.cls} ${essayLike ? 'is-essay' : ''} ${course ? 'is-course' : ''}" style="${sheet.style}" lang="${loc.lang}">
         ${abbreviations ? `<h1 class="dv-h">${esc(T.abbreviations)}</h1>${textBlock('meta|abbreviations', 'Термін – пояснення', meta.abbreviations)}${pagebreak}` : ''}
         <h1 class="dv-h">${esc(front.title)}</h1>
