@@ -141,6 +141,7 @@ PLANNED = {
 STATUS_FROM_TYPE = {"setting": "applied", "auto": "applied", "planned": "planned", "student": "student",
                     "manual": "manual", "info": "info"}
 UNANSWERED = "Модель не розібрала це речення — прочитайте його в методичці й виконайте, якщо це вимога."
+UNREAD = "Прочитано без моделі: схоже на вимогу — перевірте й виконайте самі."
 
 
 
@@ -543,6 +544,8 @@ def assemble(sentences: list[str], parts: list[dict]) -> tuple[dict, str]:
                 status, how = _apply_settings(data, raw, n, set_by)
         elif kind_of == "unanswered":
             status, how = "manual", UNANSWERED
+        elif kind_of == "unread":            # the quick reading, without the model
+            status, how = "manual", UNREAD
         elif kind_of != "info":
             status, how = "manual", "Не вдалося визначити, як це виконати — перевірте самі."
         if rule and shared[tuple(raw["s"])] > 1:
