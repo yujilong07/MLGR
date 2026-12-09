@@ -73,6 +73,7 @@ In Ukrainian, English or Italian, formatted the way that country expects.
 - **PDF** preview rendered on the server
 - **LaTeX** export as a `.zip` ready for Overleaf
 - Times New Roman 14, 1.5 spacing, margins, numbered figures / tables / formulas / listings, all per ДСТУ 3008:2015
+- **Text check**: finds «45%» and «5кг», «0.75», «12500», signs = < > in the text, a list without a colon, figures, tables, formulas and sources never referred to, sources out of order; a click takes you to the place
 
 </td>
 </tr>

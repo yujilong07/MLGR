@@ -11,7 +11,7 @@ says how they are laid out. `family` picks the title page set and whether the Uk
 course-work task sheet exists (ДСТУ only)."""
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Family = Literal["dstu", "it", "intl"]
 KINDS = ("lab", "essay", "course", "thesis")
@@ -69,6 +69,11 @@ class KindRules(BaseModel):
 
 Status = Literal["applied", "check", "planned", "student", "manual", "info"]
 
+# what an instruction the text checker covers says (services/text_check.py)
+CHECKER_HOW = "Перевіряється: кнопка «Перевірити» в картці «Перевірка тексту» редактора знайде такі місця й покаже їх."
+# ...and what it said while the checker was only planned; profiles and readings saved then still have it
+_CHECKER_PLANNED = "Буде в перевірці тексту (наступний етап): MLGR знайде такі місця й попередить."
+
 
 class Instruction(BaseModel):
     """One instruction of a methodology and what MLGR does about it.
@@ -84,6 +89,36 @@ class Instruction(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     status: Status
     how: str = Field(default="", max_length=600)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _checker_is_here(cls, value):
+        """Saved while the text checker was planned: «Буде в перевірці тексту…» — now it checks."""
+        if isinstance(value, dict):
+            value = upgrade_instruction(value)
+        return value
+
+
+def upgrade_instruction(item: dict) -> dict:
+    """An instruction saved as "planned" for the text checker (alone, or as «Правило: …» of a sentence
+    with several rules) gets the status it has now; one that waits for something else stays planned."""
+    how = str(item.get("how") or "")
+    at = how.find(_CHECKER_PLANNED)
+    if item.get("status") != "planned" or at == -1:
+        return item
+    before = how[:at].strip()
+    if before and not before.startswith("Правило:"):
+        return item
+    return {**item, "status": "check", "how": how.replace(_CHECKER_PLANNED, CHECKER_HOW)}
+
+
+def upgrade(data):
+    """A stored profile or reading as JSON, its instructions brought up to date (for showing it)."""
+    source = data.get("source") if isinstance(data, dict) else None
+    if not isinstance(source, dict) or not isinstance(source.get("instructions"), list):
+        return data
+    instructions = [upgrade_instruction(i) if isinstance(i, dict) else i for i in source["instructions"]]
+    return {**data, "source": {**source, "instructions": instructions}}
 
 
 class Source(BaseModel):

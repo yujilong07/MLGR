@@ -87,3 +87,29 @@ def split_inline(text: str) -> list[tuple[str, str]]:
 def strip_inline_math(text: str) -> str:
     """Plain text for the AI prompt: keeps the LaTeX of inline formulas readable."""
     return _INLINE_MATH.sub(lambda m: m.group(1), text or "").replace("\\$", "$")
+
+
+# ── units after numbers (ДСТУ 3008:2015, the методичка: «20 °С», «45 %», «760 мм») ──────────
+# Unit symbols that follow a number. Between the number and the unit there is a no-break space;
+# the builders put one in (bind_units), and the text checker finds a number written right against
+# its unit («45%», «5кг»).
+UNITS_UK = ("мм см дм км мкм нм мг г кг т ц л мл мс с хв год Вт кВт МВт ГВт мВ кВ мА Гц кГц МГц ГГц "
+            "Па кПа МПа ГПа Дж кДж МДж Н кН Ом кОм МОм КБ МБ ГБ ТБ Кб Мб Гб Кбіт Мбіт Гбіт біт байт "
+            "грн коп тис млн млрд дол").split()
+UNITS_LATIN = ("mm cm dm km µm nm mg g kg t l ml ms s min h W kW MW GW mV kV V mA A Hz kHz MHz GHz "
+               "Pa kPa MPa GPa J kJ MJ N kN Ω kΩ MΩ KB MB GB TB kB Kb Mb Gb kbit Mbit Gbit bit").split()
+
+
+def units_pattern(units, word_end: bool = True) -> str:
+    """Alternation of unit symbols, the longest first; word_end: and the word ends there."""
+    alternation = "(?:" + "|".join(re.escape(u) for u in sorted(set(units), key=len, reverse=True)) + ")"
+    return alternation + r"(?!\w)" if word_end else alternation
+
+
+# «%», «‰» and «°С» take the space too; an angle («30°») does not
+_BIND = re.compile(rf"(?<=\d) (?=%|‰|°\s?[СCF](?!\w)|{units_pattern(UNITS_UK + UNITS_LATIN)})")
+
+
+def bind_units(text: str) -> str:
+    """«20 кг» -> «20 кг»: a number never stays at the end of a line without its unit."""
+    return _BIND.sub(" ", text) if text else text

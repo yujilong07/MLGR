@@ -1,9 +1,9 @@
 from datetime import datetime
 from typing import Annotated, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.services.profiles import ProfileData
+from app.services.profiles import ProfileData, upgrade
 
 
 class ProfileIn(BaseModel):
@@ -26,6 +26,8 @@ class ProfileOut(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    _upgraded = field_validator("data")(lambda cls, value: upgrade(value))
+
 
 class ImportOut(BaseModel):
     """An uploaded methodology being read (services/methodology_import.py)."""
@@ -42,3 +44,5 @@ class ImportOut(BaseModel):
     profile_id: Optional[int] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    _upgraded = field_validator("profile")(lambda cls, value: upgrade(value))

@@ -117,7 +117,7 @@ def test_assemble_applies_only_what_fits():
     assert data["kinds"]["course"]["h1_space_after"] == 2 and data["kinds"]["lab"]["h1_space_after"] == 0
     ins = data["source"]["instructions"]
     assert [i["status"] for i in ins] == ["applied", "applied", "manual", "manual", "applied", "applied", "manual",
-                                          "planned", "student", "manual", "info", "manual"]
+                                          "check", "student", "manual", "info", "manual"]
     assert "суперечить вказівці 2" in ins[2]["how"] and "значення 50 не підходить" in ins[3]["how"]
     assert data["layout"]["code_pt"] == 12
     assert [i["id"] for i in ins] == [str(n) for n in range(1, 13)]
@@ -140,7 +140,7 @@ def test_names_from_another_list_and_rules_of_one_sentence():
         _item(5, "setting", set={"structural_unnumbered": True}),  # an AUTO name given as a setting
     ]}])
     ins = data["source"]["instructions"]
-    assert [i["status"] for i in ins] == ["applied", "manual", "planned", "applied", "applied", "applied"]
+    assert [i["status"] for i in ins] == ["applied", "manual", "check", "applied", "applied", "applied"]
     assert ins[5]["how"].startswith("Вступ, висновки")
     assert data["kinds"]["lab"]["new_page_sections"] is True
     assert "зараз: справа вгорі" in ins[1]["how"]

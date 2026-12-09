@@ -16,7 +16,7 @@ import re
 import zipfile
 
 from app.services.content import (
-    children, item_blocks, main_and_appendices, split_inline, table_header_rows, table_rows,
+    bind_units, children, item_blocks, main_and_appendices, split_inline, table_header_rows, table_rows,
 )
 from app.services import locale as doc_locale
 from app.services.report_outline import doc_style, is_essay, is_where_line, section_conclusions
@@ -30,6 +30,7 @@ from app.services.templates import resolve_title_page
 _ESCAPES = {
     "\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "#": r"\#", "_": r"\_",
     "{": r"\{", "}": r"\}", "~": r"\textasciitilde{}", "^": r"\textasciicircum{}", "$": r"\$",
+    "\u00a0": "~",                       # a no-break space (bind_units)
 }
 
 
@@ -39,7 +40,7 @@ def escape_text(text: str) -> str:
 
 def inline_to_latex(line: str) -> str:
     """Plain line with $...$ formulas -> LaTeX (text escaped, formulas kept)."""
-    return "".join(f"${v}$" if kind == "math" else escape_text(v) for kind, v in split_inline(line))
+    return "".join(f"${v}$" if kind == "math" else escape_text(bind_units(v)) for kind, v in split_inline(line))
 
 
 # lstlisting names; javascript / typescript / css are defined in the exported preamble
