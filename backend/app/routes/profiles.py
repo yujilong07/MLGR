@@ -183,6 +183,32 @@ def skipped_sentences(import_id: int, current_user: User = Depends(get_current_u
     return _skipped(session, own_import(session, import_id, current_user))
 
 
+@profiles_router.get("/imports/{import_id}/quick")
+def quick_import(import_id: int, current_user: User = Depends(get_current_user),
+                 session: Session = Depends(get_session)):
+    """The methodology read by rules, without the model, at once: the key settings, and every other
+    sentence that reads like a rule listed to check by hand. The model's reading goes on meanwhile."""
+    from app.services import methodology_quick
+    job = own_import(session, import_id, current_user)
+    profile, _ = methodology_quick.read(job.text, job.title or _stem(job.filename))
+    return {"profile": profile, "title": profile["source"]["title"]}
+
+
+@profiles_router.get("/imports/{import_id}/quick/skipped")
+def quick_skipped(import_id: int, current_user: User = Depends(get_current_user),
+                  session: Session = Depends(get_session)):
+    """The sentences the quick reading did not take for instructions."""
+    from app.services import methodology_quick
+    from app.services.methodology_text import segments
+    job = own_import(session, import_id, current_user)
+    _, parts = methodology_quick.read(job.text)
+    return methodology_import.skipped_sentences(segments(job.text), parts)
+
+
+def _stem(filename: str) -> str:
+    return os.path.splitext(filename or "")[0].replace("_", " ").strip()
+
+
 @profiles_router.get("/{profile_id}/skipped")
 def profile_skipped_sentences(profile_id: int, current_user: User = Depends(get_current_user),
                               session: Session = Depends(get_session)):

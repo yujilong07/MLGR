@@ -1384,13 +1384,16 @@ async function openImportDialog() {
         </div>`;
       return;
     }
+    const quick = `
+        <div class="imp-quick"><p class="fmt-note">Не хочете чекати? Без моделі, одразу: поля, шрифт, інтервали, відступи, номери сторінок, заголовки — за правилами, а решту вимог список покаже, щоб ви перевірили їх самі.</p>
+          <button type="button" class="btn btn-ghost btn-sm" data-imp="quick">Швидкий результат без моделі</button></div>`;
     if (job.status === 'error') {
       body.innerHTML = `${name}<p class="imp-error">${esc(job.error || 'Не вдалося прочитати методичку')}</p>
         <p class="fmt-note">Прочитано частин: ${job.parts_done} з ${job.parts_total || '?'} — вони збережені, повтор продовжить з наступної.</p>
         <div class="fmt-actions">
           <button type="button" class="btn btn-ghost btn-sm" data-imp="other">Інший файл</button>
           <button type="button" class="btn btn-primary btn-sm" data-imp="retry">Спробувати ще раз</button>
-        </div>`;
+        </div>${quick}`;
       return;
     }
     const total = job.parts_total || 0;
@@ -1406,7 +1409,7 @@ async function openImportDialog() {
     body.innerHTML = `${name}
       <div class="imp-bar"><i style="width:${Math.max(3, pct)}%"></i></div>
       <p class="imp-stage">${esc(stage)}</p>
-      <p class="fmt-note">Можна закрити це вікно й працювати далі: прочитане зберігається, а результат чекатиме тут.</p>`;
+      <p class="fmt-note">Можна закрити це вікно й працювати далі: прочитане зберігається, а результат чекатиме тут.</p>${quick}`;
     timer = setTimeout(async () => {
       try { job = await req('GET', `/profiles/imports/${job.id}`); } catch { /* try again */ }
       if (document.body.contains(box)) show();
@@ -1429,6 +1432,11 @@ async function openImportDialog() {
       } else if (act === 'other') {
         if (job?.status === 'done' || job?.status === 'error') await req('DELETE', `/profiles/imports/${job.id}`).catch(() => {});
         job = null; pick();
+      } else if (act === 'quick') {
+        const quick = await req('GET', `/profiles/imports/${job.id}/quick`);
+        const of = job;
+        close();          // the model goes on reading; the user is told when it is done
+        openFormatEditor({ draft: quick.profile, name: (quick.title || of.filename || '').slice(0, 200), quickOf: of.id });
       } else if (act === 'retry') {
         job = await req('POST', `/profiles/imports/${job.id}/retry`); show();
       }
@@ -1489,8 +1497,8 @@ async function loadSkipped(details) {
   try {
     const list = await req('GET', details.dataset.url);
     box.innerHTML = list.length
-      ? `<p class="fmt-note">Перегляньте, чи немає тут вимоги, яку модель пропустила.</p><ul>${list.map(s => `
-          <li class="skipped${s.heading ? ' heading' : ''}"><b translate="no">${s.n}</b><span translate="no">${esc(s.text)}</span></li>`).join('')}</ul>`
+      ? `<p class="fmt-note">Перегляньте, чи немає тут вимоги, яку модель пропустила. Позначені «відкладено» — рядки змісту, зразки джерел, вихідні дані: їх відклали за виглядом, не надсилаючи моделі.</p><ul>${list.map(s => `
+          <li class="skipped${s.heading ? ' heading' : ''}"><b translate="no">${s.n}</b><span><span translate="no">${esc(s.text)}</span>${s.aside ? ' <i class="aside-tag">відкладено</i>' : ''}</span></li>`).join('')}</ul>`
       : '<p class="fmt-note">Таких речень немає.</p>';
   } catch (err) {
     delete details.dataset.loaded;
@@ -1507,7 +1515,8 @@ function pathSet(obj, path, value) {
 
 // The profile form: what the report is laid out by now, changed field by field; the live
 // preview follows the draft. Saved as a profile of the user's own (new or the one in use).
-// opts (an uploaded methodology read by the model): { draft, name, importId } — a new profile
+// opts (an uploaded methodology read by the model): { draft, name, importId } — a new profile;
+// read by rules, without the model: { draft, name, quickOf } (the import it was read from)
 // to check before it is saved
 async function openFormatEditor(opts = {}) {
   await loadTemplates().catch(() => {});
@@ -1552,7 +1561,9 @@ async function openFormatEditor(opts = {}) {
       <div class="panel-head"><h2 class="panel-title">Оформлення</h2>
         <button type="button" class="pv-icon-btn" data-close title="Закрити">${ICONS.x}</button></div>
       <div class="panel-body">
-        ${opts.draft
+        ${opts.quickOf
+          ? '<p class="fmt-notice">Швидкий результат, без моделі: за правилами розпізнано основні налаштування (поля, шрифт, інтервали, відступи, номери сторінок, заголовки). Решта речень, схожих на вимоги, — у списку зі статусом «Зробіть вручну»: перегляньте їх. Модель тим часом читає далі; коли закінчить, її повніший результат буде у «Методичка».</p>'
+          : opts.draft
           ? '<p class="fmt-notice">Модель прочитала методичку й склала профіль. Перевірте налаштування і список вказівок: документ праворуч уже оформлений за ними. Модель могла помилитися — виправте, що потрібно, і збережіть.</p>'
           : '<p class="fmt-note">Налаштуйте оформлення під свою методичку. Документ праворуч змінюється одразу; збережений профіль можна обирати для інших робіт.</p>'}
         <div class="fmt-grid">
@@ -1561,7 +1572,8 @@ async function openFormatEditor(opts = {}) {
           <div class="form-group"><label for="fmt-family">Основа: титулка і структура</label>
             <select id="fmt-family">${FMT_FAMILIES.map(([v, t]) => `<option value="${v}" ${v === draft.family ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
         </div>
-        ${sourceBlock(draft.source, opts.importId ? `/profiles/imports/${opts.importId}/skipped` : editing ? `/profiles/${editing.id}/skipped` : '')}
+        ${sourceBlock(draft.source, opts.importId ? `/profiles/imports/${opts.importId}/skipped`
+          : opts.quickOf ? `/profiles/imports/${opts.quickOf}/quick/skipped` : editing ? `/profiles/${editing.id}/skipped` : '')}
         ${fields(FMT_FIELDS)}
         <p class="fmt-group">Правила для типу роботи</p>
         <div class="seg" id="fmt-kind">${Object.keys(KIND_TEXT).map(k => `<button type="button" data-k="${k}" class="${k === kind ? 'on' : ''}">${esc(KIND_TEXT[k].heading)}</button>`).join('')}</div>
