@@ -142,7 +142,7 @@ const p = 100; // 50%
     res = parse_latex_body(src, "essay", set())
     assert res["introduction"] == "Текст [1] з жирним."
     blocks = res["sections"][0]["blocks"]
-    assert blocks[0] == {"type": "formula", "latex": "f(x) = x^2"}
+    assert blocks[0] == {"type": "formula", "latex": "f(x) = x^2", "numbered": False}   # \[ \]: no number, as in LaTeX
     assert blocks[1]["latex"].startswith(r"\begin{aligned}")
     assert blocks[2] == {"type": "text", "text": "– один\n– два"}
     assert blocks[3] == {"type": "code", "code": "const p = 100; // 50%", "language": "javascript"}

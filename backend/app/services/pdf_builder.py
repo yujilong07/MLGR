@@ -13,7 +13,7 @@ from app.services.docx_builder import IMAGE_WIDTH, image_size
 import itertools
 import re
 
-from app.services.content import bind_units, split_inline
+from app.services.content import bind_units, extra_indents, split_inline
 from app.services.math_render import FormulaError, latex_to_svg
 from app.services.course_pages import (
     abstract_counts_line, abstract_keywords, abstract_paragraphs, calendar_rows, course_words, is_thesis,
@@ -165,8 +165,12 @@ def _inline_html(line):
 
 
 def _paragraphs(text, cls=None):
+    """A paragraph per line; an item of a nested list starts one paragraph indent further per level."""
     attr = f' class="{cls}"' if cls else ''
-    return ''.join(f'<p{attr}>{_inline_html(line)}</p>' for line in text_lines(text))
+    lines = text_lines(text)
+    indent = doc_locale.current().layout.indent_cm
+    return ''.join(f'<p{attr}{f""" style="text-indent:{indent * (1 + extra):.2f}cm" """.rstrip() if extra else ""}>'
+                   f'{_inline_html(line)}</p>' for line, extra in zip(lines, extra_indents(lines)))
 
 
 def _title_page(report):
@@ -329,7 +333,7 @@ def _build_html(report, images, pages=0):
             )
         elif isinstance(block, Formula):
             body.append(f'<div class="formula"><span class="f">{_math_svg(block.latex, inline=False)}</span>'
-                        f'<span class="n">({block.number})</span></div>')
+                        f'<span class="n">{f"({block.number})" if block.number else ""}</span></div>')
         elif isinstance(block, Table):
             body.append(_table_html(block))
         elif isinstance(block, References):

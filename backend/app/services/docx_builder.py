@@ -11,7 +11,7 @@ import math
 import os
 
 from app.services import locale as doc_locale
-from app.services.content import bind_units, split_inline
+from app.services.content import bind_units, extra_indents, split_inline
 from app.services.math_render import FormulaError, latex_to_omml
 from app.services.report_outline import (
     Figure, Formula, Heading, Listing, References, Table, Text,
@@ -612,10 +612,13 @@ def add_paragraph_text(document, text, where_flush=False):
     $...$ inside a line becomes an inline Word equation. where_flush: the text follows a
     formula and its «де …» line starts without the paragraph indent."""
     paragraph = None
-    for n, line in enumerate(_lines(text)):
+    lines = _lines(text)
+    for n, (line, extra) in enumerate(zip(lines, extra_indents(lines))):
         paragraph = document.add_paragraph()
         if where_flush and n == 0 and is_where_line(line):
             paragraph.paragraph_format.first_line_indent = Cm(0)
+        elif extra:            # an item of a nested list: one paragraph indent further per level
+            paragraph.paragraph_format.first_line_indent = Cm(_layout().indent_cm * (1 + extra))
         for kind, value in split_inline(line):
             if kind == "math":
                 _append_math(paragraph, value)
@@ -636,7 +639,8 @@ def add_formula(document, latex, number, spaced=True):
     fmt.tab_stops.add_tab_stop(_text_width(), WD_TAB_ALIGNMENT.RIGHT)
     set_font(p.add_run("\t"))
     _append_math(p, latex)
-    set_font(p.add_run(f"\t({number})"))
+    if number:
+        set_font(p.add_run(f"\t({number})"))
     return p
 
 

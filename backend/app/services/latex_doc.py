@@ -16,7 +16,7 @@ import re
 import zipfile
 
 from app.services.content import (
-    bind_units, children, item_blocks, main_and_appendices, split_inline, table_header_rows, table_rows,
+    bind_units, children, extra_indents, formula_numbered, item_blocks, main_and_appendices, split_inline, table_header_rows, table_rows,
 )
 from app.services import locale as doc_locale
 from app.services.report_outline import doc_style, is_essay, is_where_line, section_conclusions
@@ -61,7 +61,7 @@ def _blocks_to_latex(item, figures, where_flush=False) -> list[str]:
     for block in item_blocks(item):
         kind = block["type"]
         if kind == "text":
-            lines = [inline_to_latex(line.strip()) for line in (block.get("text") or "").split("\n") if line.strip()]
+            lines = _paragraphs(block.get("text"))
             # «де …» under a formula without the paragraph indent
             if where_flush and previous == "formula" and lines and is_where_line(lines[0]):
                 lines[0] = "\\noindent " + lines[0]
@@ -71,7 +71,8 @@ def _blocks_to_latex(item, figures, where_flush=False) -> list[str]:
             code = block["code"].replace("\r\n", "\n").rstrip("\n")
             out.append(f"\\begin{{lstlisting}}[language={lang}]\n{code}\n\\end{{lstlisting}}")
         elif kind == "formula" and (block.get("latex") or "").strip():
-            out.append(f"\\begin{{equation}}\n  {block['latex'].strip()}\n\\end{{equation}}")
+            env = "equation" if formula_numbered(block) else "equation*"
+            out.append(f"\\begin{{{env}}}\n  {block['latex'].strip()}\n\\end{{{env}}}")
         elif kind == "table":
             out.append(_table_to_latex(block))
         previous = kind
@@ -111,7 +112,10 @@ def _item_to_latex(item, path, depth, by_path, where_flush=False) -> list[str]:
 
 
 def _paragraphs(text) -> list[str]:
-    return [inline_to_latex(line.strip()) for line in (text or "").split("\n") if line.strip()]
+    """A paragraph per line; an item of a nested list starts \\parindent further per level."""
+    lines = [line.strip() for line in (text or "").split("\n") if line.strip()]
+    return [("\\hspace*{%s\\parindent}" % (extra if extra > 1 else "") if extra else "") + inline_to_latex(line)
+            for line, extra in zip(lines, extra_indents(lines))]
 
 
 def to_latex_body(report, images=None) -> str:
@@ -392,6 +396,13 @@ class _Parser:
             self.warn("\\paragraph стає звичайним абзацом")
             self.add_block({"type": "text", "text": title})
 
+    @staticmethod
+    def formula(latex, numbered):
+        block = {"type": "formula", "latex": " ".join(latex.split())}
+        if not numbered:
+            block["numbered"] = False
+        return block
+
     def figure(self, body):
         names = re.findall(r"\\includegraphics\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}", body)
         cap_pos = body.find("\\caption")
@@ -515,11 +526,13 @@ class _Parser:
                 body = source[pos:close] if close != -1 else source[pos:]
                 pos = close + len(f"\\end{{{env}}}") if close != -1 else len(source)
                 if env in _MATH_ENVS:
+                    # equation* (and \notag) is a formula without a number
+                    numbered = not env.endswith("*") and env != "displaymath" and not re.search(r"\\(nonumber|notag)\b", body)
                     latex = re.sub(r"\\(label|nonumber|notag)(\{[^{}]*\})?", "", body).strip()
                     if env.startswith(("align", "eqnarray")) or "\\\\" in latex and env.startswith(("gather", "multline")):
                         latex = f"\\begin{{aligned}}{latex}\\end{{aligned}}"
                     if latex:
-                        self.add_block({"type": "formula", "latex": " ".join(latex.split())})
+                        self.add_block(self.formula(latex, numbered))
                 elif env == "figure" or env == "figure*":
                     self.figure(body)
                 elif env in ("itemize", "enumerate"):
@@ -540,8 +553,8 @@ class _Parser:
                 close = source.find(closer, pos)
                 latex = source[pos:close] if close != -1 else source[pos:]
                 pos = close + len(closer) if close != -1 else len(source)
-                if latex.strip():
-                    self.add_block({"type": "formula", "latex": " ".join(latex.split())})
+                if latex.strip():               # \[ … \] and $$ … $$: no number, as in LaTeX
+                    self.add_block(self.formula(latex, False))
             elif m.group(4) is not None:  # code
                 lang, code = self.code_blocks[int(m.group(4))]
                 self.add_block({"type": "code", "code": code, "language": lang})

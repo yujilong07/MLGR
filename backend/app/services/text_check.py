@@ -64,7 +64,7 @@ _STRUCTURE_BEFORE = re.compile(r"(?:рис\w*|табл\w*|формул\w*|роз
                                r"capitol\w*|version\w*|ver\.|v)\s*(?:№\s*)?\(?$|[A-Za-z][\w+#-]*\s+$", re.I)
 # the caption an uploaded image gets (routes/upload.py) until the student writes one
 _PLACEHOLDER_CAPTION = re.compile(r"^Зображення [\d.]+$")
-_LIST_ITEM = re.compile(r"^(?:[–—\-•·]\s|[а-яіїєґa-z]\)\s|\d{1,2}\)\s)")
+_LIST_ITEM = re.compile(r"^(?:[–—\-•·]\s|[а-яіїєґa-z]\)\s|\d{1,2}\)\s)\s*")
 
 
 @dataclass
@@ -241,11 +241,19 @@ class _Checker:
             if section != previous_at:
                 previous = None
             for line in text_lines(block.text):
-                item = bool(_LIST_ITEM.match(line))
+                item = _LIST_ITEM.match(line)
                 if item and previous is not None and not previous[1] and not previous[0].rstrip().endswith(":"):
                     self.add("lists", "Перед переліком ставлять двокрапку.", block.at, previous[0],
                              max(0, len(previous[0]) - 1), len(previous[0]))
-                previous = (line, item)
+                if item:
+                    # «– Швидкість;»: an item starts with a small letter (not an abbreviation or a name in Latin)
+                    word = re.match(r"\w+", line[item.end():])
+                    if word and word.group(0)[0].isupper() and re.match(r"[А-ЯІЇЄҐ]", word.group(0)) \
+                            and not any(ch.isupper() for ch in word.group(0)[1:]):
+                        start = item.end()
+                        self.add("lists", "Позицію переліку починають з малої літери (якщо це не власна назва).",
+                                 block.at, line, start, start + 1)
+                previous = (line, bool(item))
             previous_at = section
 
     # ── headings ──
@@ -304,7 +312,7 @@ class _Checker:
                 self.add("figure_refs", f"На рисунок {block.number} немає посилання в тексті.", block.at)
             elif isinstance(block, Table) and block.number not in cited["table"]:
                 self.add("table_refs", f"На таблицю {block.number} немає посилання в тексті.", block.at)
-            elif isinstance(block, Formula) and block.number not in cited["formula"]:
+            elif isinstance(block, Formula) and block.number and block.number not in cited["formula"]:
                 self.add("formula_refs", f"На формулу ({block.number}) немає посилання в тексті.", block.at)
         for kind, found in styles.items():
             if len(found) == 2:

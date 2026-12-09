@@ -242,7 +242,7 @@ function sectionsPayload(list) {
     .map(b => b.type === 'text' ? { type: 'text', text: b.text || '' }
       : b.type === 'code' ? { type: 'code', code: b.code || '', language: b.language || 'python' }
       : b.type === 'table' ? { type: 'table', caption: b.caption || '', header: b.header ?? 1, rows: b.rows || [] }
-      : { type: 'formula', latex: b.latex || '' })
+      : { type: 'formula', latex: b.latex || '', ...(b.numbered === false ? { numbered: false } : {}) })
     .filter(b => !(b.type === 'text' && !b.text.trim()));
   const item = (s, depth) => ({
     title: s.title, blocks: blocks(s),
@@ -2140,7 +2140,8 @@ function blockCardHtml(path, k, b, total, no) {
         <div class="formula-row">
           <textarea class="formula-src" rows="1" spellcheck="false" data-f="latex"
                     placeholder="\\frac{1}{n}\\sum_{i=1}^{n} x_i">${esc(b.latex)}</textarea>
-          <span class="formula-no">(${no})</span>
+          <button type="button" class="formula-no ${no ? '' : 'off'}" data-bact="numbered"
+                  title="${no ? 'Прибрати номер: на формулу немає посилання в тексті' : 'Пронумерувати формулу'}">${no ? `(${no})` : 'без номера'}</button>
         </div>
         <div class="snippets">
           ${MATH_SNIPPETS.map(([label], n) => `<button type="button" class="snip" data-snip="${n}" title="${esc(MATH_SNIPPETS[n][1])}">${esc(label)}</button>`).join('')}
@@ -2161,7 +2162,7 @@ function itemBodyHtml(path, item, ctx) {
   const id = String(path).replaceAll('.', '-');
   const blocks = item.blocks.map((b, k) => {
     let no = '';
-    if (b.type === 'formula') no = `${ctx.label}.${++ctx.f}`;
+    if (b.type === 'formula' && b.numbered !== false) no = `${ctx.label}.${++ctx.f}`;
     if (b.type === 'table') no = ctx.local ? `${ctx.label}.${++ctx.t.n}` : String(++ctx.t.n);
     return blockCardHtml(path, k, b, item.blocks.length, no);
   }).join('');
@@ -2349,6 +2350,12 @@ function onBlocksClick(e) {
       src.dispatchEvent(new Event('input', { bubbles: true }));
       autoGrow(src);
     });
+    return;
+  }
+  if (act === 'numbered') {        // methodology: only the formulas referred to in the text are numbered
+    if (block.numbered === false) delete block.numbered; else block.numbered = false;
+    renderSections();
+    if (reportId) saveReport({ quiet: true });
     return;
   }
   if (act === 'del') {
@@ -3617,9 +3624,25 @@ const readParas = el => el.innerText.split('\n').map(l => l.trim()).filter(Boole
 ═══════════════════════════════════════════════════════ */
 const docLines = t => String(t || '').split('\n').map(l => l.trim()).filter(Boolean);
 // Paragraphs with inline formulas rendered; editable ones switch to raw text while focused
+// Levels of list items, as backend content.list_levels: «а)» 1st, «1)» 2nd, «–» 3rd level of a complex list
+const LIST_KINDS = [/^[а-яіїєґa-z]\)\s/, /^\d{1,2}[.)]\s/, /^[–—\-•·]\s/];
+function listLevels(lines) {
+  const kinds = lines.map(l => LIST_KINDS.findIndex(re => re.test(l)));
+  const levels = lines.map(() => 0);
+  for (let i = 0; i < lines.length;) {
+    if (kinds[i] < 0) { i++; continue; }
+    let j = i;
+    while (j < lines.length && kinds[j] >= 0) j++;
+    const present = [...new Set(kinds.slice(i, j))].sort((a, b) => a - b);
+    for (let k = i; k < j; k++) levels[k] = present.indexOf(kinds[k]) + 1;
+    i = j;
+  }
+  return levels;
+}
 const mathParas = text => {
   const lines = docLines(text);
-  return lines.length ? lines.map(l => `<p>${inlineHtml(l)}</p>`).join('') : '<p><br></p>';
+  const levels = listLevels(lines);
+  return lines.length ? lines.map((l, i) => `<p${levels[i] > 1 ? ` style="text-indent:calc(var(--indent) * ${levels[i]})"` : ''}>${inlineHtml(l)}</p>`).join('') : '<p><br></p>';
 };
 const blockValueField = b => b.type === 'text' ? 'text' : b.type === 'code' ? 'code' : b.type === 'table' ? 'caption' : 'latex';
 
@@ -3819,7 +3842,7 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
           }).join('')}</tr>`).join('')}</table></div>`;
       } else {
         html += `<div class="dv-blk dv-formula">${del}
-          <div class="dv-f-row"><span></span><span class="dv-f-math">${mathHtml(b.latex, true) || (editable ? '<span class="dv-f-empty">формула</span>' : '')}</span><span class="dv-f-no">(${ctx.sec}.${++ctx.c.formula})</span></div>
+          <div class="dv-f-row"><span></span><span class="dv-f-math">${mathHtml(b.latex, true) || (editable ? '<span class="dv-f-empty">формула</span>' : '')}</span><span class="dv-f-no">${b.numbered === false ? '' : `(${ctx.sec}.${++ctx.c.formula})`}</span></div>
           ${editable ? `<code class="dv-f-src" ${editAttr(bind, 'LaTeX формули, напр. \\frac{a}{b}')}>${esc(b.latex)}</code>` : ''}
         </div>`;
       }

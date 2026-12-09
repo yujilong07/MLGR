@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 from app.services import locale as doc_locale
 from app.services.content import (
-    children, item_blocks, main_and_appendices, table_header_rows, table_rows,
+    children, formula_numbered, item_blocks, main_and_appendices, table_header_rows, table_rows,
 )
 
 
@@ -130,7 +130,7 @@ class Figure:
 
 @dataclass
 class Formula:
-    number: str
+    number: str              # "" — a formula without a number
     latex: str
     at: str = ""
 
@@ -229,7 +229,8 @@ def _iter_blocks(report, images=None):
             elif kind == "code" and (block.get("code") or "").strip():
                 yield body(Listing(number("listing", section_label, local), title, block["code"]), at)
             elif kind == "formula" and (block.get("latex") or "").strip():
-                yield body(Formula(number("formula", section_label, local), block["latex"].strip()), at)
+                no = number("formula", section_label, local) if formula_numbered(block) else ""
+                yield body(Formula(no, block["latex"].strip()), at)
             elif kind == "table":
                 rows = table_rows(block)
                 if rows:

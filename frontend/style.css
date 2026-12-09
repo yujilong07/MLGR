@@ -1056,7 +1056,10 @@ code.math-src { font: 0.85em var(--mono); color: var(--fg-2); background: var(--
 .formula-view .katex-display { margin: 0; }
 .formula-row { display: flex; align-items: flex-start; gap: 10px; }
 .formula-src { flex: 1; min-height: 38px; font: 0.85rem/1.5 var(--mono); }
-.formula-no { padding-top: 8px; font: 500 0.85rem var(--mono); color: var(--fg-2); white-space: nowrap; }
+.formula-no { align-self: flex-start; margin-top: 4px; padding: 4px 6px; border: 1px dashed transparent; border-radius: var(--r-sm);
+              background: none; font: 500 0.85rem var(--mono); color: var(--fg-2); white-space: nowrap; cursor: pointer; }
+.formula-no:hover { border-color: var(--border-strong); color: var(--fg); }
+.formula-no.off { font: italic 0.78rem var(--sans); color: var(--fg-3); }
 .snippets, .tex-toolbar { display: flex; flex-wrap: wrap; gap: 4px; }
 .snip {
   display: inline-flex; align-items: center; gap: 5px;
