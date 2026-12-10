@@ -83,7 +83,7 @@ def test_reset_refuses_expired_unknown_and_short(client, session, letters):
     assert client.post("/auth/password/reset", json={"token": "made-up", "password": "password-x"}).status_code == 400
 
     row = session.exec(select(EmailToken).where(EmailToken.purpose == "reset")).one()
-    row.expires_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=1)
+    row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
     session.add(row)
     session.commit()
     assert client.post("/auth/password/reset", json={"token": token, "password": "password-x"}).status_code == 400
