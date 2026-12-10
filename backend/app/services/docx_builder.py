@@ -6,6 +6,8 @@ from docx.enum.section import WD_SECTION
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT, WD_TAB_LEADER
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
+from docx.text.paragraph import Paragraph
+from copy import deepcopy
 from datetime import datetime
 import math
 import os
@@ -15,7 +17,7 @@ from app.services.content import bind_units, extra_indents, split_inline
 from app.services.math_render import FormulaError, latex_to_omml
 from app.services.report_outline import (
     Abbreviations, Figure, Formula, Heading, Listing, References, Table, Text,
-    doc_style, is_where_line, iter_report_blocks, text_lines, work_counts,
+    doc_style, is_where_line, iter_report_blocks, table_key, text_lines, work_counts,
 )
 from app.services.course_pages import (
     abstract_counts_line, abstract_keywords, abstract_paragraphs, calendar_rows, course_words, is_thesis,
@@ -666,9 +668,13 @@ def _repeat_header(row):
     tr_pr.append(el)
 
 
-def add_table(document, number, caption, rows, header=1, spaced=False):
+TABLE_BOOKMARK_ID = 800000         # + the table's number in the document: ids of the tables' bookmarks
+
+
+def add_table(document, number, caption, rows, header=1, spaced=False, key=None, key_id=0):
     """«Таблиця 1.1 – Назва» above the table on the left (методичка), header row bold
-    and repeated on continuation pages."""
+    and repeated on continuation pages. key: the bookmark of the caption — the PDF layout
+    tells by it where the table goes on to the next page (apply_toc_pages)."""
     cap = document.add_paragraph()
     align = _layout().table_caption_align
     cap.paragraph_format.first_line_indent = Cm(_layout().indent_cm if align == "indent" else 0)
@@ -677,6 +683,8 @@ def add_table(document, number, caption, rows, header=1, spaced=False):
     if spaced:
         cap.paragraph_format.space_before = Pt(_line_pt())
     set_font(cap.add_run(_loc().caption("table", number, caption)))
+    if key:
+        _bookmark(cap, key, TABLE_BOOKMARK_ID + key_id)
 
     table = document.add_table(rows=len(rows), cols=len(rows[0]))
     table.style = document.styles['Table Grid']
@@ -801,10 +809,63 @@ def add_page_image(document, image_path):
     return p
 
 
-def apply_toc_pages(docx_path, pages):
+def continued_labels(report, images=None) -> list:
+    """«Продовження таблиці N» of every table of the document, in order."""
+    with doc_locale.build_scope(report):
+        loc = doc_locale.current()
+        return [loc.continued(b.number) for b in iter_report_blocks(report, images) if isinstance(b, Table)]
+
+
+def _split_tables(document, pages, labels):
+    """A table the PDF breaks across pages is split the same way: the part on the next page
+    starts a new page with «Продовження таблиці N» above it and the header rows repeated."""
+    for start in list(document.element.body.iter(qn('w:bookmarkStart'))):
+        name = start.get(qn('w:name')) or ''
+        if not (name.startswith('_TocT') and name[5:].isdigit()):
+            continue
+        n = int(name[5:])
+        cap, tbl = start.getparent(), start.getparent().getnext()
+        if tbl is None or tbl.tag != qn('w:tbl') or not 0 < n <= len(labels):
+            continue
+        rows = tbl.findall(qn('w:tr'))
+        header = [tr for tr in rows if tr.find(qn('w:trPr') + '/' + qn('w:tblHeader')) is not None]
+        breaks, last = [], None
+        for r in range(len(header), len(rows)):
+            page = pages.get(f"{name}R{r}")
+            if page is None:
+                continue
+            if last is not None and page != last:
+                breaks.append(r)
+            last = page
+        for r in reversed(breaks):
+            part = OxmlElement('w:tbl')
+            for child in tbl:
+                if child.tag in (qn('w:tblPr'), qn('w:tblGrid')):
+                    part.append(deepcopy(child))
+            for tr in header:
+                part.append(deepcopy(tr))
+            for tr in rows[r:]:
+                if tr.getparent() is tbl:
+                    part.append(tr)
+            label = OxmlElement('w:p')
+            ppr = cap.find(qn('w:pPr'))
+            if ppr is not None:
+                label.append(deepcopy(ppr))
+            paragraph = Paragraph(label, None)
+            paragraph.paragraph_format.page_break_before = True
+            paragraph.paragraph_format.space_before = Pt(0)
+            set_font(paragraph.add_run(labels[n - 1]))
+            tbl.addnext(label)
+            label.addnext(part)
+
+
+def apply_toc_pages(docx_path, pages, continued=()):
     """Replace the estimated page numbers cached in the TOC with the ones from the
-    PDF layout (pdf_builder), so Word no longer needs to update fields."""
+    PDF layout (pdf_builder), so Word no longer needs to update fields; tables are
+    split where the PDF breaks them (continued: continued_labels())."""
     document = Document(docx_path)
+    if continued:
+        _split_tables(document, pages, continued)
     for instr in document.element.body.iter(qn('w:instrText')):
         parts = (instr.text or '').split()
         if len(parts) < 2 or parts[0] != 'PAGEREF' or parts[1] not in pages:
@@ -860,6 +921,7 @@ def _build_document(report, images, student_name):
 
     # Body starts after the front pages and the TOC page(s)
     blocks = list(iter_report_blocks(report, images))
+    tables = 0
     pages = PageEstimator(start_page=front_pages + 1)
     if toc:
         toc_lines = 2 + sum(1 for b in blocks if isinstance(b, Heading) and b.in_toc)
@@ -898,7 +960,9 @@ def _build_document(report, images, student_name):
             add_formula(document, block.latex, block.number, spaced=spaced)
             pages.add((3 if spaced else 2) * pages.line, keep_together=True)
         elif isinstance(block, Table):
-            add_table(document, block.number, block.caption, block.rows, block.header, spaced=spaced)
+            tables += 1
+            add_table(document, block.number, block.caption, block.rows, block.header, spaced=spaced,
+                      key=table_key(tables), key_id=tables)
             pages.add(pages.line * (len(block.rows) + (2 if spaced else 1)))
         elif isinstance(block, References):
             add_references(document, block.items)

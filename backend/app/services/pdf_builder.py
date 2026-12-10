@@ -21,7 +21,7 @@ from app.services.course_pages import (
     wants_toc,
 )
 from app.services.report_outline import (
-    Abbreviations, Figure, Formula, Heading, Listing, References, Table, Text,
+    Abbreviations, Figure, Formula, Heading, Listing, References, Table, Text, table_key,
     doc_style, is_where_line, iter_report_blocks, text_lines, work_counts,
 )
 from app.services.templates import resolve_title_page
@@ -41,6 +41,18 @@ CSS = """
   }
 }
 @page :first { @@@pagebox@@ { content: none; } }
+/* «Продовження таблиці N» right above a table that goes on from the page before (ДСТУ 3008) */
+@page {
+  @@@contbox@@ {
+    content: string(cont, start);
+    vertical-align: bottom;
+    text-align: @@tablecap@@;
+    padding-left: @@tablecapindent@@cm;
+    font: @@font@@pt/@@line@@pt "Times New Roman", "Liberation Serif", serif;
+  }
+}
+table.grid { string-set: cont attr(data-cont); }
+.table-end { string-set: cont ""; }
 
 html { font: @@font@@pt/@@line@@pt "Times New Roman", "Liberation Serif", serif; color: #000; }
 body { margin: 0; }
@@ -256,15 +268,20 @@ def _abstract(report, counts: dict, pages: int) -> str:
             + '</section>')
 
 
-def _table_html(block):
+def _table_html(block, key):
+    """The header rows repeat on every page the table goes on to (thead), and above them the page
+    says «Продовження таблиці N» (the string `cont` set by the table, shown in a margin box)."""
+    loc = doc_locale.current()
     head = block.rows[:block.header]
-    rest = block.rows[block.header:]
     cell = lambda tag, text: f'<{tag}>{_inline_html(text)}</{tag}>'
     thead = ''.join('<tr>' + ''.join(cell('th', c) for c in row) + '</tr>' for row in head)
-    tbody = ''.join('<tr>' + ''.join(cell('td', c) for c in row) + '</tr>' for row in rest)
-    caption = escape(doc_locale.current().caption("table", block.number, block.caption))
-    return (f'<p class="table-caption">{caption}</p><table class="grid">'
-            + (f'<thead>{thead}</thead>' if thead else '') + f'<tbody>{tbody}</tbody></table>')
+    tbody = ''.join(f'<tr id="{key}R{r}">' + ''.join(cell('td', c) for c in row) + '</tr>'
+                    for r, row in enumerate(block.rows) if r >= block.header)
+    caption = escape(loc.caption("table", block.number, block.caption))
+    return (f'<p class="table-caption">{caption}</p>'
+            f'<table class="grid" data-cont="{escape(loc.continued(block.number))}">'
+            + (f'<thead>{thead}</thead>' if thead else '') + f'<tbody>{tbody}</tbody></table>'
+            + '<div class="table-end"></div>')
 
 
 def _figure_style(path):
@@ -281,6 +298,7 @@ def _css(style):
     values = {
         "margins": f"{top}mm {style.right_margin_mm}mm {bottom}mm {left}mm",
         "pagebox": "bottom-center" if bottom_number else "top-right",
+        "contbox": "top-center" if layout.table_caption_align == "center" else "top-left",
         "pagealign": "bottom" if bottom_number else "top",
         "pagepad": "padding-bottom: 10mm;" if bottom_number else "padding-top: 11mm;",
         "pagept": style.page_number_pt,
@@ -310,7 +328,7 @@ def build_report_html(report, images=None, student_name="", pages=0):
 def _build_html(report, images, pages=0):
     style = doc_style(report)
     loc = style.locale
-    toc, body = [], []
+    toc, body, tables = [], [], 0
     for block in iter_report_blocks(report, images):
         if isinstance(block, Heading):
             tag = f'h{block.level}'
@@ -346,7 +364,8 @@ def _build_html(report, images, pages=0):
             body.append(f'<div class="formula"><span class="f">{_math_svg(block.latex, inline=False)}</span>'
                         f'<span class="n">{f"({block.number})" if block.number else ""}</span></div>')
         elif isinstance(block, Table):
-            body.append(_table_html(block))
+            tables += 1
+            body.append(_table_html(block, table_key(tables)))
         elif isinstance(block, Abbreviations):
             body.append('<table class="abbr">' + ''.join(
                 f'<tr><td>{_inline_html(short)}</td><td>{_inline_html(meaning)}</td></tr>'

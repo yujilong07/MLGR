@@ -92,19 +92,21 @@ def _blocks_to_latex(item, figures, where_flush=False) -> list[str]:
 
 
 def _table_to_latex(block) -> str:
+    """A longtable: it may go on to the next page, where \\mlgrcont («Продовження таблиці N»)
+    and the header rows are repeated (ДСТУ 3008). \\mlgrcaption is the caption from the left
+    margin (longtable's \\caption is centred on the table); longtable itself counts the table."""
     rows = table_rows(block)
     if not rows:
         return ""
-    header = table_header_rows(block, rows)
-    lines = []
-    for r, row in enumerate(rows):
-        lines.append("  " + " & ".join(inline_to_latex(c) for c in row) + " \\\\ \\hline")
+    header = max(1, table_header_rows(block, rows))
+    line = lambda row: "  " + " & ".join(inline_to_latex(c) for c in row) + " \\\\ \\hline"
+    head = "\n".join(line(row) for row in rows[:header])
     spec = "|" + "l|" * len(rows[0])
-    caption = (block.get("caption") or "").strip()
-    head = f"  \\caption{{{inline_to_latex(caption)}}}\n" if caption else ""
-    del header  # the first row is the header; \hline after every row keeps it simple
-    return ("\\begin{table}[h]\n" + head + f"  \\begin{{tabular}}{{{spec}}}\n  \\hline\n"
-            + "\n".join(lines) + "\n  \\end{tabular}\n\\end{table}")
+    caption = inline_to_latex((block.get("caption") or "").strip())
+    label = lambda text: f"  \\multicolumn{{{len(rows[0])}}}{{@{{}}l@{{}}}}{{{text}}} \\\\\n  \\hline\n"
+    return (f"\\begin{{longtable}}{{{spec}}}\n" + label(f"\\mlgrcaption{{{caption}}}") + head
+            + "\n  \\endfirsthead\n" + label("\\mlgrcont") + head
+            + "\n  \\endhead\n" + "\n".join(line(row) for row in rows[header:]) + "\n\\end{longtable}")
 
 
 def _item_to_latex(item, path, depth, by_path, where_flush=False) -> list[str]:
@@ -456,6 +458,20 @@ class _Parser:
         for _ in range(2 if env in ("tabularx", "tabular*") else 1):
             _, pos = _braced_arg(body, pos)
         body = body[pos:]
+        if env == "longtable":
+            # the header repeated on the next pages (\\endfirsthead … \\endhead) is not a row of the table
+            first = body.find("\\endfirsthead")
+            head_end = body.find("\\endhead", first) if first != -1 else -1
+            if head_end != -1:
+                body = body[:first] + body[head_end + len("\\endhead"):]
+            cmd = "\\mlgrcaption" if "\\mlgrcaption" in body else "\\caption"
+            cap = body.find(cmd)
+            if cap != -1:            # the caption's row is not a row of the table either
+                text, end = _braced_arg(body, cap + len(cmd))
+                caption = caption or self.text_to_plain(text)
+                start = body.rfind("\\\\", 0, cap)
+                row_end = re.compile(r"\\\\(?:\[[^\]]*\])?").search(body, end)
+                body = body[:start + 2 if start != -1 else 0] + body[row_end.end() if row_end else end:]
         body = re.sub(r"\\(hline|toprule|midrule|bottomrule|endhead|endfirsthead|endfoot|endlastfoot)\b|\\cline\{[^{}]*\}", " ", body)
         rows = []
         for raw in re.split(r"\\\\(?:\[[^\]]*\])?", body):
@@ -626,6 +642,13 @@ _PREAMBLE = r"""% Згенеровано MLGR. Компілювати XeLaTeX а
 \newcommand{\mlgrlegend}[1]{\par{\centering #1\par}}
 % a page of a document inserted as an appendix: a page of its own, as large as the text area allows
 \newcommand{\mlgrpage}[1]{\clearpage\noindent\includegraphics[width=\textwidth,height=0.97\textheight,keepaspectratio]{#1}\clearpage}
+% a table goes on to the next page under «Продовження таблиці N» with its header repeated
+\usepackage{longtable}
+\setlength{\LTleft}{0pt}
+\setlength{\LTright}{\fill}
+\newcommand{\mlgrcont}{\hbox to 0pt{@@tablecont@@\hss}}
+\newcommand{\mlgrcaption}[1]{\hbox to 0pt{\parbox[t]{\textwidth}{@@tablecapalign@@@@table@@~\thetable{}%
+  \if\relax\detokenize{#1}\relax\else@@tablesep@@#1\fi}\hss}}
 \usepackage{listings}
 \lstset{basicstyle=\fontsize{@@codept@@}{@@codeline@@}\selectfont\ttfamily, breaklines=true, columns=fullflexible,
   keepspaces=true, showstringspaces=false, frame=none, xleftmargin=0pt}
@@ -746,6 +769,11 @@ def _locale_values(report) -> dict:
         "labelsep": _LABELSEP.get(layout.caption_sep, "endash"),
         "tablejust": "centering" if layout.table_caption_align == "center" else "raggedright",
         "tableindent": f", margin={{{layout.indent_cm}cm,0pt}}" if layout.table_caption_align == "indent" else "",
+        "tablecapalign": {"center": "\\centering ", "indent": "\\hspace*{%scm}" % layout.indent_cm}.get(
+            layout.table_caption_align, ""),
+        "tablesep": escape_text(layout.caption_sep),
+        "tablecont": ("\\hspace*{%scm}" % layout.indent_cm if layout.table_caption_align == "indent" else "")
+                     + escape_text(words["table_continued"]).replace("\\{0\\}", "{0}").format("\\thetable{}"),
         # no word is hyphenated: the line is stretched instead
         "hyphenation": "" if layout.hyphenation else "\n\\hyphenpenalty=10000\n\\exhyphenpenalty=10000\n\\emergencystretch=3em",
         "tocupper": upper if layout.toc_upper else "",
@@ -768,7 +796,7 @@ def _abstract_tex(report, body: str) -> str:
     counts = {
         "pages": 987654,
         "figures": len(re.findall(r"\\begin\{figure\*?\}", body)),
-        "tables": len(re.findall(r"\\begin\{table\*?\}", body)),
+        "tables": len(re.findall(r"\\begin\{(?:table\*?|longtable)\}", body)),
         "sources": len(re.findall(r"\\bibitem\b", body)),
         "appendices": len(re.findall(r"\\section\*?\s*\{", appendix[1])) if len(appendix) > 1 else 0,
     }

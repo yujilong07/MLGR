@@ -147,6 +147,12 @@ class Table:
     at: str = ""
 
 
+def table_key(n: int) -> str:
+    """The anchor / bookmark of the n-th table of the document (its rows: f"{key}R{row}"). "_Toc…":
+    build_report_pdf collects their pages, and the .docx splits its tables where the PDF does."""
+    return f"_TocT{n:04d}"
+
+
 @dataclass
 class Abbreviations:
     rows: list               # [(abbreviation, what it stands for)], in alphabetical order

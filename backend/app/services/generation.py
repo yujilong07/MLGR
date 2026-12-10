@@ -26,7 +26,7 @@ from sqlmodel import Session, select
 from app.database import engine
 from app.models.report import GeneratedFile, Report, ReportImage
 from app.services import cache_service
-from app.services.docx_builder import apply_toc_pages, build_report_docx
+from app.services.docx_builder import apply_toc_pages, build_report_docx, continued_labels
 from app.services.image_store import ensure_all_local
 from app.services.pdf_builder import build_report_pdf
 
@@ -198,7 +198,7 @@ def build_documents(report_id: int, version: str | None = None) -> bool:
         pdf = None
         try:
             pdf_path, pages = build_report_pdf(report, images=images, out_dir=tmp)
-            apply_toc_pages(docx_path, pages)
+            apply_toc_pages(docx_path, pages, continued_labels(report, images))
             pdf = _read(pdf_path)
         except Exception:
             # The .docx is still useful without the PDF; an outdated PDF must not stay behind

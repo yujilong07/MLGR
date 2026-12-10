@@ -39,7 +39,7 @@ TEXT = {
         "references": "Перелік посилань", "references_course": "Перелік джерел посилання",
         "abbreviations": "Скорочення та умовні познаки", "appendix": "Додаток",
         "abstract": "Реферат", "section_conclusions": "Висновки до розділу",
-        "figure": "Рисунок", "table": "Таблиця", "listing": "Лістинг",
+        "figure": "Рисунок", "table": "Таблиця", "listing": "Лістинг", "table_continued": "Продовження таблиці {0}",
         "section": "Розділ", "subsection": "Підрозділ", "item": "Пункт", "subitem": "Підпункт", "untitled": "Без назви",
         # ДСТУ 3008:2015: the Ukrainian alphabet without Ґ, Є, З, І, Ї, Й, О, Ч, Ь
         "appendix_letters": "АБВГДЕЖИКЛМНПРСТУФХЦШЩЮЯ",
@@ -50,7 +50,7 @@ TEXT = {
         "references": "References", "references_course": "References",
         "abbreviations": "Abbreviations", "appendix": "Appendix",
         "abstract": "Abstract", "section_conclusions": "Conclusions to chapter",
-        "figure": "Figure", "table": "Table", "listing": "Listing",
+        "figure": "Figure", "table": "Table", "listing": "Listing", "table_continued": "Table {0} (continued)",
         "section": "Section", "subsection": "Subsection", "item": "Subsection", "subitem": "Subsection", "untitled": "Untitled",
         "appendix_letters": LATIN_LETTERS,
         "language_name": "English",
@@ -60,7 +60,7 @@ TEXT = {
         "references": "Bibliografia", "references_course": "Bibliografia",
         "abbreviations": "Abbreviazioni", "appendix": "Appendice",
         "abstract": "Abstract", "section_conclusions": "Conclusioni del capitolo",
-        "figure": "Figura", "table": "Tabella", "listing": "Listato",
+        "figure": "Figura", "table": "Tabella", "listing": "Listato", "table_continued": "Tabella {0} (continua)",
         "section": "Sezione", "subsection": "Sottosezione", "item": "Paragrafo", "subitem": "Sottoparagrafo", "untitled": "Senza titolo",
         "appendix_letters": LATIN_LETTERS,
         "language_name": "italiano",
@@ -150,6 +150,10 @@ class DocLocale:
         """«Рисунок 1.2 – Назва», «Figura 1.2: Titolo», «Table 3. Results»."""
         label = f"{self.text[kind]} {number}"
         return f"{label}{self.layout.caption_sep}{title}" if title else label
+
+    def continued(self, number) -> str:
+        """«Продовження таблиці 1.2» — above the part of a table on the next page."""
+        return self.text["table_continued"].format(number)
 
     def reference(self, n: int, text: str) -> str:
         return self.layout.reference_format.format(n=n, text=text)
