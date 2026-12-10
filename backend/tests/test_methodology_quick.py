@@ -65,6 +65,17 @@ def test_settings_of_one_sentence():
     assert quick.settings_of("Номери сторінок ставлять внизу посередині.") == {"page_number": "bottom-center"}
     assert quick.settings_of("Лістинги програмного коду друкують шрифтом Courier New 12 пт.") == {"code_pt": 12}
     assert quick.settings_of("Висновки мають бути стислими.") == {}
+    # what the model missed in the ХНУРЕ methodology (2026-12-10)
+    assert quick.settings_of("Номер супроводжують словом «Таблиця» та розташовують над лівим верхнім кутом таблиці "
+                             "з абзацного відступу.") == {"table_caption_align": "indent"}
+    assert quick.settings_of("Перший рядок пояснення починають без абзацного відступу словом «де» без двокрапки.") == {
+        "formula_where_indent": False}
+    assert quick.settings_of("До загальної нумерації включаються всі аркуші, починаючи з титульного, але номери "
+                             "сторінок починають ставити лише з аркушу «СКОРОЧЕННЯ ТА УМОВНІ ПОЗНАКИ».") == {
+        "numbers_from_body": True}
+    assert quick.settings_of("«ВСТУП», «ВИСНОВКИ», «ПЕРЕЛІК ДЖЕРЕЛ ПОСИЛАННЯ» не нумерують, а їх назви є заголовками "
+                             "структурних елементів.") == {"references_title": "references_course"}
+    assert quick.settings_of("13 Перелік джерел посилання ........ 15") == {}
 
 
 def _docx(text: str) -> bytes:
@@ -94,3 +105,23 @@ def test_quick_result_while_the_model_reads(client, auth_headers, monkeypatch):
     other = client.post("/auth/register", json={"email": "q@example.com", "password": "password123"}).json()
     assert client.get(f"/profiles/imports/{created['id']}/quick",
                       headers={"Authorization": f"Bearer {other['access_token']}"}).status_code == 404
+
+
+def test_auto_of_one_sentence():
+    from app.services.methodology_import import ADDED, AUTO
+    cases = {
+        "Після номера розділу крапку не ставлять.": "headings_plain",
+        "Посередині рядка друкується слово «ДОДАТОК».": "appendix_heading",
+        "Переліки скорочень та умовних познак слід розташовувати стовпцем за абеткою.": "abbreviations_columns",
+        "Перед копією документа розміщують аркуш, на якому посередині друкують слово «ДОДАТОК».": "pdf_appendix",
+        "Назву виконують маленькими літерами, пояснювальні дані – під рисунком.": "figure_legend",
+        "Не можна розміщувати назви підрозділів в нижній частині сторінки, якщо після назви буде лише один рядок.":
+            "keep_heading",
+        "Для цього слід використовувати нерозривний пробіл.": "units_nbsp",
+        "Перелік джерел має бути наведений після структурного елементу «ВИСНОВКИ».": "references_list",
+    }
+    for sentence, name in cases.items():
+        assert quick.auto_of(sentence) == name, sentence
+        assert name in AUTO or name in ADDED
+    assert quick.auto_of("Висновки мають бути стислими.") is None
+    assert quick.auto_of("Заголовок таблиці повинен бути стислим.") is None
