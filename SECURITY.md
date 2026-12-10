@@ -19,6 +19,11 @@ within a few days.
 | Server out of memory | Requests over 5 MB (images: 16 MB) are refused before they are read; images over 40 megapixels are refused before decoding |
 | Filling the database | Size limits on every report field; at most 300 reports per user, 150 images per report, 300 MB of images per user |
 | Tokens leaking through logs | Streams (EventSource) use a separate one-minute token that opens streams only |
+| Forgotten password, stolen session | Reset by an e-mailed link: 32 random bytes, only their SHA-256 stored, one use, an hour; the token sits after `#`, so it never reaches server logs or a `Referer`. A reset ends every older session (a token version in each JWT) and lifts the login lock |
+| Finding out who is registered | "Forgot password" answers the same for every address, and the letter goes out after the response |
+| Registering with someone else's address | A verification letter at sign-up (a link valid 3 days). The real owner can always take the address back: "forgot password" sends the link to their inbox, and a reset marks the address verified |
+| Flooding inboxes, draining the mail quota | One reset letter a minute per account; "forgot password" 5 / minute and 20 / hour per address, 60 / minute for the whole service; each kind of letter has its own daily share of the provider's 300, so sign-ups cannot use up the quota for resets |
+| Reset links pointing at another site | Links are built from `PUBLIC_URL`, never from the request's `Host` header |
 | XSS | User content is escaped everywhere; a Content-Security-Policy allows no inline scripts and no `eval`; CDN scripts are pinned with Subresource Integrity |
 | Clickjacking | `frame-ancestors 'none'` and `X-Frame-Options: DENY` |
 | Server-side file reads / SSRF through the PDF renderer | WeasyPrint may only read files from the uploads directory, never the network |
@@ -42,10 +47,15 @@ are switched off in production. Logs never contain passwords and show e-mails ma
 | `MAX_IMAGE_MB_PER_USER` | `300` | Image bytes kept per user |
 | `MAX_REPORTS_PER_USER` | `300` | |
 | `LOGIN_MAX_FAILURES` / `LOGIN_LOCK_MINUTES` | `10` / `15` | Per-account lock after failed logins |
+| `BREVO_API_KEY` / `MAIL_FROM` / `MAIL_FROM_NAME` | — / — / `MLGR` | E-mail through Brevo's HTTP API (Render's free services block SMTP). Unset: no letters, and the site says so |
+| `PUBLIC_URL` | `https://mlgr.onrender.com` | The site address used in links in letters |
+| `MAIL_DAILY_VERIFY` / `MAIL_DAILY_RESET` | `150` / `120` | Letters a day of each kind |
 
 ## Known gaps
 
-- E-mail addresses are not verified and there is no password reset yet: both need an
-  e-mail provider.
+- Unverified accounts keep working: verification is asked for, not enforced, so a letter
+  lost in spam never locks anyone out. A squatted address is recovered with "forgot password".
+- Without a domain of its own the service sends from a free address, which Brevo rewrites to
+  `@brevosend.com`; some letters may land in spam until a domain is set up and authenticated.
 - `python-jose` and `passlib` are no longer actively developed; they are pinned to versions
   without known vulnerabilities for the way they are used here (HS256 tokens, bcrypt).

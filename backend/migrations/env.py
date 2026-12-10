@@ -6,7 +6,7 @@ from sqlalchemy import pool
 
 from alembic import context
 
-from app.models.user import User
+from app.models.user import User, EmailToken
 from app.models.report import Report
 from sqlmodel import SQLModel
 

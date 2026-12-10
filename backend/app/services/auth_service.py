@@ -38,8 +38,15 @@ STREAM_SCOPE = "stream"
 STREAM_TOKEN_TTL = timedelta(seconds=60)
 
 
-def create_stream_token(email: str) -> str:
-    return create_access_token({"email": email, "scope": STREAM_SCOPE}, STREAM_TOKEN_TTL)
+def session_token(user: User) -> str:
+    """The token a user works with after logging in. "v" is the user's token_version: a
+    password reset raises it, and every token issued before (on a stolen laptop, say) is refused."""
+    return create_access_token({"email": user.email, "v": user.token_version or 0})
+
+
+def create_stream_token(user: User) -> str:
+    return create_access_token({"email": user.email, "v": user.token_version or 0, "scope": STREAM_SCOPE},
+                               STREAM_TOKEN_TTL)
 
 
 def authenticate_token(token: str, session: Session, scope: str | None = None) -> User:
@@ -56,7 +63,8 @@ def authenticate_token(token: str, session: Session, scope: str | None = None) -
     except JWTError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
     user = session.exec(select(User).where(User.email == email)).first()
-    if not user:
+    # tokens from before token versions existed carry no "v": they count as version 0
+    if not user or payload.get("v", 0) != (user.token_version or 0):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
     return user
 
