@@ -106,6 +106,7 @@ In Ukrainian, English or Italian, formatted the way that country expects.
 - Build queue with limited concurrency and a place-in-queue indicator
 - Stateless web service: scale it out behind a load balancer
 - Strict CSP, rate limits, quotas, size limits: see [SECURITY.md](SECURITY.md)
+- Password reset and e-mail verification by single-use links (Brevo's free HTTP API); a reset signs out every other device
 - 200+ tests and CI on every push
 
 </td>
@@ -155,6 +156,9 @@ DATABASE_URL=postgresql://postgres:postgres@postgres:5432/lab_report_db
 REDIS_URL=redis://redis:6379
 SECRET_KEY=change-me          # openssl rand -hex 32
 GROQ_API_KEY=your-groq-api-key
+# optional: password reset and e-mail verification (free Brevo account, see SECURITY.md)
+# BREVO_API_KEY=...
+# MAIL_FROM=you@example.com
 ```
 
 ```bash

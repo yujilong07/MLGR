@@ -162,3 +162,12 @@ def uploads_tmp(tmp_path, monkeypatch):
     path = tmp_path / "uploads"
     monkeypatch.setenv("UPLOADS_DIR", str(path))
     return path
+
+
+@pytest.fixture(autouse=True)
+def no_mail(monkeypatch):
+    """No test sends a real letter, even with a Brevo key in backend/.env: e-mail is off
+    unless a test turns it on (see test_email.py)."""
+    from app.services import mailer
+    monkeypatch.setattr(mailer.settings, "brevo_api_key", "")
+    monkeypatch.setattr(mailer.settings, "mail_from", "")

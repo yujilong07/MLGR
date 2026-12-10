@@ -6,6 +6,9 @@ x-backend-env: &backend-env
   REDIS_URL: redis://redis:6379
   SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
   GROQ_API_KEY: ${GROQ_API_KEY:?set GROQ_API_KEY in .env}
+  BREVO_API_KEY: ${BREVO_API_KEY:-}
+  MAIL_FROM: ${MAIL_FROM:-}
+  PUBLIC_URL: ${PUBLIC_URL:-https://mlgr.onrender.com}
   UPLOADS_DIR: /app/uploads
   GENERATED_DIR: /app/generated
 

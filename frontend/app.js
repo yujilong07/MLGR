@@ -661,7 +661,14 @@ async function openProfileModal() {
    PAGE: AUTH  (index.html)
 ═══════════════════════════════════════════════════════ */
 function initAuth() {
-  if (auth.token()) { window.location.href = 'dashboard.html'; return; }
+  // Links from the letters: auth.html#reset=<token> (new password), auth.html#verify=<token>.
+  // The token is after # so it never reaches server logs; it leaves the address bar at once.
+  const link = new URLSearchParams(location.hash.slice(1));
+  const resetToken = link.get('reset'), verifyToken = link.get('verify');
+  if (resetToken || verifyToken) history.replaceState(null, '', location.pathname + location.search);
+  else if (auth.token()) { window.location.href = 'dashboard.html'; return; }
+  // a link pasted into this same tab only changes the part after #: start over with it
+  window.addEventListener('hashchange', () => { if (/^#(reset|verify)=/.test(location.hash)) location.reload(); });
 
   // відкрити таб реєстрації якщо прийшли з лендінгу з ?tab=register
   const startTab = new URLSearchParams(window.location.search).get('tab');
@@ -669,19 +676,45 @@ function initAuth() {
   const tabs        = document.querySelectorAll('.tab-btn');
   const loginForm   = document.getElementById('form-login');
   const regForm     = document.getElementById('form-register');
-
-  if (startTab === 'register') {
-    tabs.forEach(t => t.classList.toggle('active', t.dataset.tab === 'register'));
-    loginForm.classList.add('hidden');
-    regForm.classList.remove('hidden');
-  }
+  const forgotForm  = document.getElementById('form-forgot');
+  const resetForm   = document.getElementById('form-reset');
+  const verifyBox   = document.getElementById('verify-box');
+  const panels = { login: loginForm, register: regForm, forgot: forgotForm, reset: resetForm, verify: verifyBox };
+  const titles = {
+    forgot: ['Відновлення пароля', 'Надішлемо посилання на вашу пошту'],
+    reset:  ['Новий пароль', 'Останній крок — і ви знову в акаунті'],
+    verify: ['Підтвердження пошти', ''],
+  };
+  const h1 = document.querySelector('.auth-card h1'), sub = document.querySelector('.auth-card .auth-sub');
+  const startTitle = [h1.textContent, sub.textContent];
 
   const showTab = name => {
     tabs.forEach(x => x.classList.toggle('active', x.dataset.tab === name));
-    loginForm.classList.toggle('hidden', name !== 'login');
-    regForm.classList.toggle('hidden', name === 'login');
+    Object.entries(panels).forEach(([key, el]) => el?.classList.toggle('hidden', key !== name));
+    document.querySelector('.auth-tabs').classList.toggle('hidden', !!titles[name]);
+    const [title, subtitle] = titles[name] || startTitle;
+    h1.textContent = title;
+    sub.textContent = subtitle;
+    sub.classList.toggle('hidden', !subtitle);
   };
   tabs.forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
+  if (startTab === 'register') showTab('register');
+
+  const toForgot = ev => {
+    ev?.preventDefault();
+    const typed = [document.getElementById('login-email').value, document.getElementById('reg-email').value]
+      .map(v => v.trim()).find(v => v.includes('@'));
+    if (typed) document.getElementById('forgot-email').value = typed;
+    document.getElementById('forgot-err').classList.add('hidden');
+    document.getElementById('forgot-ok').classList.add('hidden');
+    showTab('forgot');
+    document.getElementById('forgot-email').focus();
+  };
+  document.getElementById('to-forgot')?.addEventListener('click', toForgot);
+  document.querySelectorAll('[data-back-login]').forEach(a => a.addEventListener('click', ev => {
+    ev.preventDefault();
+    showTab('login');
+  }));
 
   // Server messages -> what a person can act on
   const explain = msg => {
@@ -718,8 +751,11 @@ function initAuth() {
       window.location.href = 'dashboard.html';
     } catch (ex) {
       const unknown = /Неправильна пошта|Invalid credentials/.test(ex.message);
+      const locked = /Забагато невдалих/.test(ex.message);
       showError(err, esc(explain(ex.message)) + (unknown
-        ? ' <br>Ще немає акаунта? <a href="#" data-to-register>Зареєструйтесь</a> — це хвилина.' : ''));
+        ? ' <br>Ще немає акаунта? <a href="#" data-to-register>Зареєструйтесь</a> — це хвилина.' : '')
+        + (unknown || locked ? '<br><a href="#" data-to-forgot>Забули пароль?</a>' : ''));
+      err.querySelector('[data-to-forgot]')?.addEventListener('click', toForgot);
       err.querySelector('[data-to-register]')?.addEventListener('click', ev => {
         ev.preventDefault();
         document.getElementById('reg-email').value = document.getElementById('login-email').value;
@@ -740,13 +776,18 @@ function initAuth() {
       const data = await req('POST', '/auth/register', {
         email:    document.getElementById('reg-email').value.trim(),
         password: document.getElementById('reg-pass').value,
+        lang:     window.i18n?.lang,
       });
       auth.setToken(data.access_token);
       auth.setUser(data.user);
       window.location.href = 'dashboard.html';
     } catch (ex) {
       const exists = /вже існує|already exists/.test(ex.message);
-      showError(err, esc(explain(ex.message)) + (exists ? ' <a href="#" data-to-login>Перейти до входу</a>' : ''));
+      // The address may have been taken by someone else: "Забули пароль?" sends the link to
+      // the real owner, and opening it gives them the account
+      showError(err, esc(explain(ex.message)) + (exists
+        ? ' <a href="#" data-to-login>Перейти до входу</a><br><a href="#" data-to-forgot>Забули пароль?</a>' : ''));
+      err.querySelector('[data-to-forgot]')?.addEventListener('click', toForgot);
       err.querySelector('[data-to-login]')?.addEventListener('click', ev => {
         ev.preventDefault();
         document.getElementById('login-email').value = document.getElementById('reg-email').value;
@@ -756,6 +797,93 @@ function initAuth() {
       setLoading(btn, false);
     }
   });
+
+  forgotForm?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = forgotForm.querySelector('[type=submit]');
+    const err = document.getElementById('forgot-err'), ok = document.getElementById('forgot-ok');
+    err.classList.add('hidden'); ok.classList.add('hidden');
+    setLoading(btn, true);
+    try {
+      const data = await req('POST', '/auth/password/forgot', {
+        email: document.getElementById('forgot-email').value.trim(),
+        lang:  window.i18n?.lang,
+      });
+      ok.textContent = `${data.detail}. Лист приходить за хвилину-дві; якщо його немає, перевірте папку «Спам».`;
+      ok.classList.remove('hidden');
+    } catch (ex) {
+      showError(err, esc(explain(ex.message)));
+    }
+    setLoading(btn, false);
+  });
+
+  const resetPass = document.getElementById('reset-pass');
+  resetPass?.addEventListener('input', () => resetPass.setCustomValidity(
+    resetPass.validity.tooShort ? `Пароль закороткий: ${resetPass.value.length} з 8 символів` : ''));
+  resetForm?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = resetForm.querySelector('[type=submit]');
+    const err = document.getElementById('reset-err');
+    err.classList.add('hidden');
+    setLoading(btn, true);
+    try {
+      const data = await req('POST', '/auth/password/reset', { token: resetToken, password: resetPass.value });
+      auth.setToken(data.access_token);
+      auth.setUser(data.user);
+      window.location.href = 'dashboard.html';
+    } catch (ex) {
+      const stale = /недійсне|застаріло/.test(ex.message);
+      showError(err, esc(explain(ex.message)) + (stale ? '<br><a href="#" data-to-forgot>Надіслати нове посилання</a>' : ''));
+      err.querySelector('[data-to-forgot]')?.addEventListener('click', toForgot);
+      setLoading(btn, false);
+    }
+  });
+
+  if (resetToken) {
+    showTab('reset');
+    resetPass.focus();
+  } else if (verifyToken) {
+    showTab('verify');
+    const msg = document.getElementById('verify-msg');
+    msg.textContent = 'Перевіряємо посилання…';
+    req('POST', '/auth/email/verify', { token: verifyToken }).then(() => {
+      msg.textContent = 'Пошту підтверджено. Дякуємо!';
+      const user = auth.user();
+      if (auth.token() && user) auth.setUser({ ...user, email_verified: true });
+      document.getElementById(auth.token() ? 'verify-go' : 'verify-login').classList.remove('hidden');
+    }).catch(ex => {
+      msg.className = 'error-box';
+      msg.textContent = explain(ex.message);
+      document.getElementById(auth.token() ? 'verify-go' : 'verify-login').classList.remove('hidden');
+    });
+  }
+}
+
+/* "Підтвердьте пошту": until the address is verified (and only when the site can send letters) */
+async function showVerifyBanner() {
+  let me;
+  try { me = await req('GET', '/auth/me'); } catch { return; }
+  if (!me) return;
+  auth.setUser({ ...(auth.user() || {}), ...me });
+  if (me.email_verified || !me.mail_enabled) return;
+  const box = document.createElement('div');
+  box.className = 'verify-banner';
+  box.innerHTML = `<span>Підтвердьте пошту ${esc(me.email)}: відкрийте посилання з листа від MLGR. Так ніхто інший не скористається вашою адресою.</span>
+    <button type="button" class="btn btn-secondary btn-sm">Надіслати лист ще раз</button>`;
+  const text = box.querySelector('span'), btn = box.querySelector('button');
+  btn.addEventListener('click', async () => {
+    setLoading(btn, true);
+    try {
+      const res = await req('POST', '/auth/email/resend', { lang: window.i18n?.lang });
+      if (res.email_verified) { box.remove(); return; }
+      text.textContent = `Лист надіслано на ${me.email}. Якщо його немає за кілька хвилин, перевірте папку «Спам».`;
+      btn.remove();
+    } catch (ex) {
+      text.textContent = /Too Many|Rate limit|exceeded/i.test(ex.message) ? 'Забагато спроб. Зачекайте хвилину й спробуйте ще раз.' : ex.message;
+      setLoading(btn, false);
+    }
+  });
+  document.querySelector('main.main')?.prepend(box);
 }
 
 /* ═══════════════════════════════════════════════════════
@@ -768,6 +896,7 @@ let activeDisc   = null;      // null = all, string = filtered by discipline
 async function initDashboard() {
   auth.guard();
   fillSidebar();
+  showVerifyBanner();
 
   ['btn-new', 'nav-new'].forEach(id => document.getElementById(id)?.addEventListener('click', e => {
     e.preventDefault();
