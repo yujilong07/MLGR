@@ -554,7 +554,10 @@ def assemble(sentences: list[str], parts: list[dict]) -> tuple[dict, str]:
     title = next((p["title"] for p in parts if p.get("title")), "")
 
     items = [item for part in parts for item in part.get("items", [])]
-    items += [{"s": [k], "type": "unanswered"} for part in parts for k in part.get("missing", [])]
+    # left without an answer however asked: a rule as far as it reads like one, else no instruction
+    from app.services.methodology_quick import RULE_LIKE
+    items += [{"s": [k], "type": "unanswered" if RULE_LIKE.search(sentences[k - 1]) else "none"}
+              for part in parts for k in part.get("missing", [])]
     items.sort(key=lambda i: i["s"][0])
     headings = sorted((i["s"][0], " ".join(sentences[k - 1] for k in i["s"])) for i in items if i.get("type") == "heading")
     covered_by_instructions = set()
@@ -649,10 +652,14 @@ def skipped_sentences(sentences: list[str], parts: list[dict]) -> list[dict]:
     """The sentences not taken for instructions (headings, contents, examples), so that the student
     can look through them too: by the model, or set aside by their look before it ("aside")."""
     kinds = {k: {"aside"} for k in set_aside(sentences)}
+    from app.services.methodology_quick import RULE_LIKE
     for part in parts:
         for item in part.get("items", []):
             for k in item["s"]:
                 kinds.setdefault(k, set()).add(str(item.get("type")))
+        for k in part.get("missing", []):           # no answer, and it does not read like a rule
+            if not RULE_LIKE.search(sentences[k - 1]):
+                kinds.setdefault(k, set()).add("none")
     return [{"n": k, "text": sentences[k - 1], "heading": "heading" in kinds[k], "aside": kinds[k] == {"aside"}}
             for k in range(1, len(sentences) + 1) if kinds.get(k) and kinds[k] <= {"heading", "none", "aside"}]
 

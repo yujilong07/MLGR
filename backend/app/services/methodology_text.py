@@ -170,6 +170,9 @@ _IMPRINT = re.compile(r"УДК|ББК|Підп\.?\s*до\.?\s*друку|Фор�
                       r"Тираж|Наклад|Зам\.\s*№|Упорядник|Рецензент|Затверджено|Протокол\s*№", re.I)
 
 
+_CONTENTS_TITLES = {"ЗМІСТ", "CONTENTS", "TABLE OF CONTENTS", "INDICE", "SOMMARIO", "OBSAH", "СОДЕРЖАНИЕ"}
+
+
 def _no_rule_by_look(sentence: str) -> bool:
     if RULE_WORDS.search(sentence):
         return False
@@ -182,6 +185,11 @@ def set_aside(sentences: list[str]) -> list[int]:
     bibliographic entry, the imprint, a page number. They are not sent to the model but are listed for
     the student with the others that are no instructions. A sentence with a word of a rule never is."""
     marked = [_no_rule_by_look(s) for s in sentences]
+    # the title page and what else comes before the contents: the ministry, the university, the title
+    contents = next((k for k, s in enumerate(sentences[:80]) if s.strip().strip(".").upper() in _CONTENTS_TITLES), None)
+    for k in range(contents or 0):
+        if not RULE_WORDS.search(sentences[k]):
+            marked[k] = True
     # a short piece of a sample between two others (a journal's name inside an entry)
     for k in range(1, len(sentences) - 1):
         if not marked[k] and marked[k - 1] and marked[k + 1] and len(sentences[k]) < 80 \

@@ -97,7 +97,7 @@ def _item(s, type_, **kw):
 
 SENTENCES = ["МЕТОДИЧНІ ВКАЗІВКИ", "1 ЗАГАЛЬНІ ВИМОГИ", RULES[0], "Кегль 14.", "Кегль 12.", "Код 50 pt.",
              "Курсова: 2 рядки після заголовка.", "Шапка таблиці повторюється.", "Текст вирівнюють магією.",
-             "У десяткових дробах ціле відділяють комою.", RULES[2], "Роботу переплітають.", "Мета вказівок.", "Наприклад: «Рисунок 1.1»."]
+             "У десяткових дробах ціле відділяють комою.", RULES[2], "Роботу переплітають.", "Мета вказівок.", "Підписи рисунків слід ставити знизу."]
 
 
 def test_assemble_applies_only_what_fits():
@@ -444,3 +444,16 @@ def test_rules_of_words_and_spacing_in_tables():
     assert [i["status"] for i in ins] == ["applied", "applied", "applied", "student"]
     assert data["layout"]["line_spacing"] == 1.5 and data["layout"]["table_pt"] == 12
     assert "інтервал 1,0" in ins[1]["how"] and "без крапки після номера" in ins[2]["how"]
+
+
+def test_title_page_is_set_aside_and_unanswered_non_rules_are_no_instructions():
+    sentences = ["МІНІСТЕРСТВО ОСВІТИ І НАУКИ УКРАЇНИ", "МЕТОДИЧНІ ВКАЗІВКИ", "Харків 2022", "ЗМІСТ",
+                 "1 Загальні вимоги", "Шрифт слід брати 14.", "Кафедра економіки", "Заголовки розділяють крапкою."]
+    assert set(set_aside(sentences)) >= {1, 2, 3}
+    assert 6 not in set_aside(sentences)
+    parts = [{"language": "uk", "items": [_item(6, "setting", set={"font_pt": 14})], "missing": [7, 8]}]
+    data, _ = mi.assemble(sentences, parts)
+    ins = data["source"]["instructions"]
+    assert [(i["text"], i["status"]) for i in ins] == [
+        ("Шрифт слід брати 14.", "applied"), ("Заголовки розділяють крапкою.", "manual")]
+    assert "Кафедра економіки" in [s["text"] for s in mi.skipped_sentences(sentences, parts)]
