@@ -1329,8 +1329,11 @@ const FMT_KIND_FIELDS = [
 // what MLGR does about each instruction of a methodology (services/profiles.py, Instruction)
 const FMT_STATUS = {
   applied: 'Виконується автоматично', check: 'Перевіряється', planned: 'Заплановано',
-  student: 'Залежить від вас', manual: 'Зробіть вручну', info: 'Довідка',
+  yours: 'Робите ви', info: 'Довідка',
 };
+// "student" (depends on what you write) and "manual" (by hand in Word) are one group for the student:
+// the model tells them apart differently from reading to reading; the hint under each says which
+const statusGroup = st => (st === 'student' || st === 'manual' ? 'yours' : st);
 
 /* ── an uploaded methodology: the model reads all of it, part by part (methodology_import.py) ── */
 let importPoll = null;
@@ -1388,7 +1391,7 @@ async function openImportDialog() {
     const name = `<p class="imp-file" translate="no">${esc(job.filename || 'методичка')}${job.pages ? ` · ${job.pages} с.` : ''}</p>`;
     if (job.status === 'done') {
       const list = job.profile?.source?.instructions || [];
-      const count = st => list.filter(i => i.status === st).length;
+      const count = st => list.filter(i => statusGroup(i.status) === st).length;
       body.innerHTML = `${name}
         <p class="imp-title" translate="no">${esc(job.title || '')}</p>
         <p class="fmt-note">Прочитано${job.profile?.source?.sentences ? ` речень: ${job.profile.source.sentences}` : ''}. Вказівок: ${list.length}.</p>
@@ -1481,7 +1484,7 @@ const FMT_FAMILIES = [['dstu', 'ДСТУ 3008:2015 (Україна)'], ['it', '�
 function sourceBlock(source, skippedUrl = '') {
   const list = source?.instructions || [];
   if (!list.length) return '';
-  const count = st => list.filter(i => i.status === st).length;
+  const count = st => list.filter(i => statusGroup(i.status) === st).length;
   const chips = Object.keys(FMT_STATUS).filter(count)
     .map(st => `<button type="button" class="fmt-chip st-${st}" data-st="${st}">${esc(FMT_STATUS[st])} · ${count(st)}</button>`).join('');
   const sections = [];
@@ -1496,7 +1499,7 @@ function sourceBlock(source, skippedUrl = '') {
       <div class="fmt-chips"><button type="button" class="fmt-chip on" data-st="">Усі · ${list.length}</button>${chips}</div>
       <details><summary>Показати вказівки</summary>
         <div class="fmt-ins">${sections.map(s => `<p class="fmt-sec" translate="no">${esc(s.name)}</p><ul>${s.items.map(i => `
-          <li data-status="${i.status}"><span class="fmt-chip st-${i.status}">${esc(FMT_STATUS[i.status])}</span>
+          <li data-status="${statusGroup(i.status)}"><span class="fmt-chip st-${statusGroup(i.status)}">${esc(FMT_STATUS[statusGroup(i.status)])}</span>
             <div><b translate="no">${esc(i.id)}</b> <span translate="no">${esc(i.text)}</span>${i.how ? `<small translate="no">${esc(i.how)}</small>` : ''}</div></li>`).join('')}</ul>`).join('')}
         </div></details>
       ${source.sentences ? `<p class="fmt-note">Прочитано речень: ${source.sentences}. Не вказівки (заголовки, зміст, приклади): ${source.skipped}.</p>` : ''}
@@ -1579,7 +1582,7 @@ async function openFormatEditor(opts = {}) {
         <button type="button" class="pv-icon-btn" data-close title="Закрити">${ICONS.x}</button></div>
       <div class="panel-body">
         ${opts.quickOf
-          ? '<p class="fmt-notice">Швидкий результат, без моделі: за правилами розпізнано основні налаштування (поля, шрифт, інтервали, відступи, номери сторінок, заголовки). Решта речень, схожих на вимоги, — у списку зі статусом «Зробіть вручну»: перегляньте їх. Модель тим часом читає далі; коли закінчить, її повніший результат буде у «Методичка».</p>'
+          ? '<p class="fmt-notice">Швидкий результат, без моделі: за правилами розпізнано основні налаштування (поля, шрифт, інтервали, відступи, номери сторінок, заголовки). Решта речень, схожих на вимоги, — у списку зі статусом «Робите ви»: перегляньте їх. Модель тим часом читає далі; коли закінчить, її повніший результат буде у «Методичка».</p>'
           : opts.draft
           ? '<p class="fmt-notice">Модель прочитала методичку й склала профіль. Перевірте налаштування і список вказівок: документ праворуч уже оформлений за ними. Модель могла помилитися — виправте, що потрібно, і збережіть.</p>'
           : '<p class="fmt-note">Налаштуйте оформлення під свою методичку. Документ праворуч змінюється одразу; збережений профіль можна обирати для інших робіт.</p>'}
