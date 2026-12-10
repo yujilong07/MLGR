@@ -1,6 +1,7 @@
 """The instructions that were planned for the ХНУРЕ methodology: a formula without a number (10.5),
 nested lists (9.4), abbreviations in two columns (12.2), the fourth heading level (3.7), the
-explanatory data of a figure (7.8) and a PDF document as an appendix (14.9)."""
+explanatory data of a figure (7.8), a PDF document as an appendix (14.9) and «Продовження
+таблиці» (8.8)."""
 import io
 from types import SimpleNamespace
 
@@ -203,3 +204,102 @@ def test_upload_document(client, auth_headers, report_id):
     assert send("1", b"not a pdf").status_code == 400
     listed = client.get(f"/reports/{report_id}/images", headers=auth_headers).json()
     assert sum(1 for i in listed if i["full_page"]) == 2
+
+
+# ── 8.8 «Продовження таблиці» ──
+
+def _long_table_report():
+    rows = [["№", "Показник"]] + [[str(i), f"Показник {i}"] for i in range(1, 80)]
+    return _report([{"title": "Аналіз", "blocks": [
+        {"type": "table", "caption": "Показники", "rows": rows, "header": 1},
+        {"type": "table", "caption": "Мала", "rows": [["a", "b"], ["1", "2"]], "header": 1}]}])
+
+
+def test_table_continuation_html():
+    html = build_report_html(_long_table_report())
+    assert 'data-cont="Продовження таблиці 1.1"' in html and 'data-cont="Продовження таблиці 1.2"' in html
+    assert 'id="_TocT0001R1"' in html and 'id="_TocT0001R79"' in html and 'id="_TocT0002R1"' in html
+    assert "string(cont, start)" in html and html.count('class="table-end"') == 2
+
+
+def test_table_continuation_docx(tmp_path):
+    from app.services.docx_builder import apply_toc_pages, continued_labels
+    report = _long_table_report()
+    assert continued_labels(report) == ["Продовження таблиці 1.1", "Продовження таблиці 1.2"]
+    path = build_report_docx(report, [], out_dir=str(tmp_path))
+    # as the PDF lays it out: rows 1–30 on page 4, 31–70 on page 5, the rest on page 6
+    pages = {f"_TocT0001R{r}": 4 if r <= 30 else 5 if r <= 70 else 6 for r in range(1, 80)}
+    pages.update({"_TocT0002R1": 6})
+    apply_toc_pages(path, pages, continued_labels(report))
+    document = Document(path)
+    assert [len(t.rows) for t in document.tables] == [31, 41, 10, 2]
+    assert all(t.rows[0].cells[1].text == "Показник" for t in document.tables[:3])
+    labels = [p for p in document.paragraphs if p.text.startswith("Продовження")]
+    assert [p.text for p in labels] == ["Продовження таблиці 1.1"] * 2
+    assert all(p.paragraph_format.page_break_before for p in labels)
+    assert document.tables[1].rows[1].cells[0].text == "31" and document.tables[2].rows[1].cells[0].text == "71"
+
+
+def test_table_continuation_latex():
+    tex = to_latex_body(_long_table_report())
+    assert tex.count("\\begin{longtable}") == 2 and tex.count("\\mlgrcont") == 2
+    assert "\\mlgrcaption{Показники}" in tex and "\\endfirsthead" in tex and "\\endhead" in tex
+    tables = parse_latex_body(tex, "course")["sections"][0]["blocks"]
+    assert [t["caption"] for t in tables] == ["Показники", "Мала"]
+    assert len(tables[0]["rows"]) == 80 and tables[0]["rows"][0] == ["№", "Показник"]
+
+
+def test_table_continuation_pdf(tmp_path, monkeypatch):
+    try:
+        import weasyprint  # noqa: F401  (needs Pango from the system)
+    except (ImportError, OSError):
+        pytest.skip("WeasyPrint is not available")
+    from pypdf import PdfReader
+    from app.services.pdf_builder import build_report_pdf
+    monkeypatch.setenv("UPLOADS_DIR", str(tmp_path))
+    path, pages = build_report_pdf(_long_table_report(), out_dir=str(tmp_path))
+    first, last = pages["_TocT0001R1"], pages["_TocT0001R79"]
+    assert last > first
+    texts = [p.extract_text() for p in PdfReader(path).pages]
+    assert "Продовження таблиці 1.1" not in texts[first - 1]
+    assert all("Продовження таблиці 1.1" in texts[n - 1] for n in range(first + 1, last + 1))
+    assert not any("Продовження таблиці 1.2" in t for t in texts)
+
+
+# ── the instructions themselves: none of the ХНУРЕ methodology is planned any more ──
+
+def test_library_statuses():
+    from app.services.profile_library import NURE_ECON_2022
+    statuses = {i.id: i.status for i in NURE_ECON_2022}
+    assert [statuses[n] for n in ("3.7", "7.8", "8.8", "9.4", "10.5", "12.2", "14.9")] == \
+        ["applied", "applied", "applied", "applied", "check", "applied", "applied"]
+    assert not any("буде додано" in i.how or "згодом" in i.how for i in NURE_ECON_2022)
+
+
+def test_saved_planned_instructions_now_applied():
+    from app.services.profile_library import NURE_ECON_2022
+    from app.services.profiles import Instruction, upgrade_instruction
+    old = {"id": "8.8", "text": "x", "status": "planned",
+           "how": "Шапка повторюється на кожній сторінці сама. Напис «Продовження таблиці …» буде додано; поки його "
+                  "можна вписати у Word."}
+    now = next(i for i in NURE_ECON_2022 if i.id == "8.8")
+    assert upgrade_instruction(old) == {**old, "status": "applied", "how": now.how}
+    # a reading of a methodology saved then: alone, or a rule of a sentence with several
+    read = Instruction.model_validate({"id": "1", "text": "x", "status": "planned",
+                                       "how": "Вкладені переліки з власними відступами буде додано."})
+    assert read.status == "applied" and "відступ" in read.how
+    shared = upgrade_instruction({"id": "2", "text": "x", "status": "planned",
+                                  "how": "Правило: номер. Можливість не нумерувати окрему формулу буде додано."})
+    assert shared["status"] == "applied" and shared["how"].startswith("Правило: номер. Номер окремої формули")
+    other = {"id": "3", "text": "x", "status": "planned", "how": "Колись буде додано."}
+    assert upgrade_instruction(other) == other
+
+
+def test_reading_names_the_added_ones_applied():
+    from app.services import methodology_import as mi
+    data, _ = mi.assemble(["Підпункти 1.1.1.1.", "Продовження таблиці."], [{"language": "uk", "items": [
+        {"s": [1], "type": "planned", "planned": "heading_level4"},
+        {"s": [2], "type": "planned", "planned": "table_continuation"}]}])
+    ins = data["source"]["instructions"]
+    assert [i["status"] for i in ins] == ["applied", "applied"]
+    assert "Підпункт" in ins[0]["how"] and "Продовження таблиці" in ins[1]["how"]

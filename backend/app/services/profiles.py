@@ -99,17 +99,52 @@ class Instruction(BaseModel):
         return value
 
 
+# what was planned and MLGR does now (a methodology's reading: methodology_import.ADDED)
+ADDED_HOW = {
+    "heading_level4": "Кнопка «+ Підпункт» у пункті додає четвертий рівень (1.1.1.1); до змісту підпункти не входять.",
+    "figure_legend": "Поле «Пояснення під рисунком» у картці рисунка: дані стануть під рисунком, над його назвою.",
+    "table_continuation": "Де таблиця переходить на наступну сторінку, над її частиною стає «Продовження таблиці N», "
+                          "шапка повторюється.",
+    "formula_unnumbered": "Номер окремої формули вимикає кнопка з номером біля неї; формули без посилань покаже "
+                          "перевірка тексту.",
+    "nested_lists": "Глибші рівні переліку отримують відступ ще на один абзацний відступ.",
+    "abbreviations_columns": "Скорочення стають за абеткою (спершу українські, потім латиницею) у два стовпці.",
+    "pdf_appendix": "Кнопка «Вставити PDF-документ» у додатку: кожна сторінка документа — окрема сторінка додатка, "
+                    "нумерація наскрізна.",
+}
+# ...and what readings saved while they were planned say
+_WAS_PLANNED = {
+    "Четвертий рівень нумерації (1.1.1.1) буде додано.": "heading_level4",
+    "Окреме поле для пояснювальних даних рисунка буде додано.": "figure_legend",
+    "Напис «Продовження таблиці …» буде додано; поки його можна вписати у Word.": "table_continuation",
+    "Можливість не нумерувати окрему формулу буде додано.": "formula_unnumbered",
+    "Вкладені переліки з власними відступами буде додано.": "nested_lists",
+    "Сортування скорочень за абеткою і два стовпці буде додано.": "abbreviations_columns",
+    "Вставлення готового документа (PDF) як додатка буде додано.": "pdf_appendix",
+}
+_UPGRADES = {_CHECKER_PLANNED: ("check", CHECKER_HOW),
+             **{old: ("applied", ADDED_HOW[name]) for old, name in _WAS_PLANNED.items()}}
+
+
 def upgrade_instruction(item: dict) -> dict:
-    """An instruction saved as "planned" for the text checker (alone, or as «Правило: …» of a sentence
-    with several rules) gets the status it has now; one that waits for something else stays planned."""
+    """An instruction saved as "planned" for what MLGR does or checks now (alone, or as «Правило: …» of a
+    sentence with several rules) gets the status it has now; one that waits for something else stays planned."""
+    if item.get("status") != "planned":
+        return item
     how = str(item.get("how") or "")
-    at = how.find(_CHECKER_PLANNED)
-    if item.get("status") != "planned" or at == -1:
-        return item
-    before = how[:at].strip()
-    if before and not before.startswith("Правило:"):
-        return item
-    return {**item, "status": "check", "how": how.replace(_CHECKER_PLANNED, CHECKER_HOW)}
+    from app.services.profile_library import WAS_PLANNED   # a profile made from the library before
+    if how.strip() in WAS_PLANNED:
+        now = WAS_PLANNED[how.strip()]
+        return {**item, "status": now.status, "how": now.how}
+    for old, (status, new) in _UPGRADES.items():
+        at = how.find(old)
+        if at == -1:
+            continue
+        before = how[:at].strip()
+        if before and not before.startswith("Правило:"):
+            return item
+        return {**item, "status": status, "how": how.replace(old, new)}
+    return item
 
 
 def upgrade(data):
