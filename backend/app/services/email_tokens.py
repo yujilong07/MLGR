@@ -20,7 +20,7 @@ def _hash(token: str) -> str:
 
 
 def _aware(moment: datetime) -> datetime:
-    # Postgres "timestamp without time zone" and SQLite give the UTC time back without a zone
+    # older SQLModel versions give the UTC time back from SQLite / Postgres without a zone
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
@@ -30,7 +30,7 @@ def drop(session: Session, user_id: int, purpose: str):
 
 def issue(session: Session, user: User, purpose: str) -> str:
     """A new link for this user; the older links of the same kind stop working. Commits."""
-    now = datetime.now(timezone.utc).replace(tzinfo=None)   # stored as UTC without a zone
+    now = datetime.now(timezone.utc)
     drop(session, user.id, purpose)
     # expired links of every user go along the way: the table never grows
     session.exec(delete(EmailToken).where(EmailToken.expires_at < now))
