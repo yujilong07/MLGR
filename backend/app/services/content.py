@@ -2,10 +2,10 @@
 
     {"type": "text",    "text": "...one paragraph per line, inline formulas as $...$"}
     {"type": "code",    "code": "...", "language": "python"}
-    {"type": "formula", "latex": "E = mc^2"}
+    {"type": "formula", "latex": "E = mc^2"}        "numbered": false — a formula without a number
     {"type": "table",   "caption": "...", "rows": [["Заголовок", ...], ["1", ...]], "header": 1}
 
-Sections nest three levels deep (section -> subsections -> subsections: 1, 1.1, 1.1.1).
+Sections nest four levels deep (розділ -> підрозділ -> пункт -> підпункт: 1, 1.1, 1.1.1, 1.1.1.1).
 A top-level section with "appendix": true is an appendix (ДОДАТОК А, Б, ...).
 
 Older reports store one "text" and one "code" field per section instead; item_blocks()
@@ -16,7 +16,8 @@ BLOCK_TYPES = ("text", "code", "formula", "table")
 
 # ДСТУ 3008:2015: appendices use the Ukrainian alphabet without Ґ, Є, З, І, Ї, Й, О, Ч, Ь
 APPENDIX_LETTERS = "АБВГДЕЖИКЛМНПРСТУФХЦШЩЮЯ"
-MAX_DEPTH = 3
+MAX_DEPTH = 4                 # 1.1.1.1 — a підпункт (ДСТУ 3008:2015); not in ЗМІСТ
+TOC_DEPTH = 3
 
 # $...$ — an inline formula; \$ is a literal dollar sign
 _INLINE_MATH = re.compile(r"(?<!\\)\$(.+?)(?<!\\)\$")
@@ -32,6 +33,12 @@ def item_blocks(item: dict) -> list[dict]:
     if (item.get("code") or "").strip():
         legacy.append({"type": "code", "code": item["code"], "language": item.get("language") or "python"})
     return legacy
+
+
+def formula_numbered(block: dict) -> bool:
+    """Formulas are numbered unless the student switched the number off (methodology: only the
+    formulas referred to in the text are numbered)."""
+    return block.get("numbered", True) is not False
 
 
 def block_is_empty(block: dict) -> bool:
@@ -113,3 +120,66 @@ _BIND = re.compile(rf"(?<=\d) (?=%|‰|°\s?[СCF](?!\w)|{units_pattern(UNITS_UK
 def bind_units(text: str) -> str:
     """«20 кг» -> «20 кг»: a number never stays at the end of a line without its unit."""
     return _BIND.sub(" ", text) if text else text
+
+
+# ── lists (ДСТУ 3008:2015, the методичка 9.3–9.4) ──────────────────────────────
+# A list item is a line of its own starting with «а)», «1)» or «–». In a complex list «а)» is the
+# first level, «1)» the second and «–» the third; each level starts one paragraph indent further
+# than the one above it. A list of one kind of marks has one level.
+_LIST_KINDS = (("letter", re.compile(r"^[а-яіїєґa-z]\)\s")), ("number", re.compile(r"^\d{1,2}[.)]\s")),
+               ("dash", re.compile(r"^[–—\-•·]\s")))
+
+
+def _list_kind(line: str):
+    return next((kind for kind, pattern in _LIST_KINDS if pattern.match(line)), None)
+
+
+def list_levels(lines) -> list[int]:
+    """For each line: 0 — not a list item; 1, 2, 3 — the level of the item in its list."""
+    order = [kind for kind, _ in _LIST_KINDS]
+    kinds = [_list_kind(line) for line in lines]
+    levels = [0] * len(lines)
+    start = 0
+    while start < len(lines):
+        if kinds[start] is None:
+            start += 1
+            continue
+        end = start
+        while end < len(lines) and kinds[end] is not None:
+            end += 1
+        present = sorted(set(kinds[start:end]), key=order.index)
+        for k in range(start, end):
+            levels[k] = present.index(kinds[k]) + 1
+        start = end
+    return levels
+
+
+def extra_indents(lines) -> list[int]:
+    """How many paragraph indents a line starts further than a paragraph: a nested list item's level - 1."""
+    return [max(level - 1, 0) for level in list_levels(lines)]
+
+
+# ── abbreviations (ДСТУ 3008:2015, the методичка 12.2) ────────────────────────────
+# A column in alphabetical order: Ukrainian abbreviations first, then those in other languages;
+# on the left the abbreviation, on the right what it stands for.
+_UK_ALPHABET = "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя"
+_SPLIT = re.compile(r"\s+[–—-]\s+|\s*[–—]\s*|\s+=\s+")
+
+
+def _alphabet_key(text: str):
+    word = text.casefold()
+    first = next((ch for ch in word if ch.isalpha()), "")
+    group = 0 if first in _UK_ALPHABET else 1 if "a" <= first <= "z" else 2
+    return group, [(_UK_ALPHABET.index(ch) if ch in _UK_ALPHABET else 100 + ord(ch)) for ch in word]
+
+
+def abbreviation_rows(text: str) -> list[tuple[str, str]]:
+    """«КП – курсовий проєкт» lines -> [("КП", "курсовий проєкт"), ...], sorted."""
+    rows = []
+    for line in (text or "").replace("\r\n", "\n").split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        parts = _SPLIT.split(line, maxsplit=1)
+        rows.append((parts[0].strip(), parts[1].strip()) if len(parts) == 2 else (line, ""))
+    return sorted(rows, key=lambda row: _alphabet_key(row[0]))

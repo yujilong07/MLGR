@@ -123,7 +123,7 @@ def test_latex_round_trip():
     assert parsed["goal"] == r.goal
     assert parsed["sections"][0]["blocks"] == r.sections[0]["blocks"]
     assert parsed["bibliography"] == ["Книга."]
-    assert parsed["figures"] == [{"image_id": 7, "section_path": "0", "position": 0, "caption": "Скрін"}]
+    assert parsed["figures"] == [{"image_id": 7, "section_path": "0", "position": 0, "caption": "Скрін", "legend": ""}]
     assert parsed["warnings"] == []
 
 
@@ -142,7 +142,7 @@ const p = 100; // 50%
     res = parse_latex_body(src, "essay", set())
     assert res["introduction"] == "Текст [1] з жирним."
     blocks = res["sections"][0]["blocks"]
-    assert blocks[0] == {"type": "formula", "latex": "f(x) = x^2"}
+    assert blocks[0] == {"type": "formula", "latex": "f(x) = x^2", "numbered": False}   # \[ \]: no number, as in LaTeX
     assert blocks[1]["latex"].startswith(r"\begin{aligned}")
     assert blocks[2] == {"type": "text", "text": "– один\n– два"}
     assert blocks[3] == {"type": "code", "code": "const p = 100; // 50%", "language": "javascript"}

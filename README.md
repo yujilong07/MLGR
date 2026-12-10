@@ -40,7 +40,7 @@ In Ukrainian, English or Italian, formatted the way that country expects.
 ### 📝 Four kinds of work
 - **Лабораторна / практична** with the purpose of the work, steps and results
 - **Реферат** with an introduction and local numbering
-- **Курсова робота / проєкт** with a task sheet, calendar plan, abbreviations, three heading levels and appendices А, Б, В…
+- **Курсова робота / проєкт** with a task sheet, calendar plan, abbreviations (sorted, in two columns), four heading levels (1.1.1.1) and appendices А, Б, В… — a ready PDF document can go into an appendix page by page
 - **Кваліфікаційна (дипломна) робота** with its title page, a task sheet numbered as one page, a РЕФЕРАТ whose pages, tables, figures, sources and appendices are counted for you, and «Висновки до розділу» in the contents
 - Title pages for **27 universities and colleges** and for **schools**, filled from your saved profile
 
@@ -51,7 +51,8 @@ In Ukrainian, English or Italian, formatted the way that country expects.
 - Text, code, formulas and tables in **any order** inside a section
 - Inline math `$…$`, a formula toolbar, and **Python → LaTeX** (latexify, the code is never run)
 - Paste a table straight from **Excel / Google Sheets**
-- Screenshots with captions, order and a lightbox, stored safely in the database
+- Screenshots with captions, an explanation under the figure, order and a lightbox, stored safely in the database
+- Formulas without a number, nested lists with their own indents
 - **LaTeX mode**: edit the whole work as LaTeX source, switch back any time
 
 </td>
@@ -73,6 +74,7 @@ In Ukrainian, English or Italian, formatted the way that country expects.
 - **PDF** preview rendered on the server
 - **LaTeX** export as a `.zip` ready for Overleaf
 - Times New Roman 14, 1.5 spacing, margins, numbered figures / tables / formulas / listings, all per ДСТУ 3008:2015
+- A table that goes on to the next page repeats its header under «Продовження таблиці N» — in PDF, Word and LaTeX
 - **Text check**: finds «45%» and «5кг», «0.75», «12500», signs = < > in the text, a list without a colon, figures, tables, formulas and sources never referred to, sources out of order; a click takes you to the place
 
 </td>

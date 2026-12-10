@@ -179,7 +179,7 @@ const DOC_UK = {
   goal: 'Мета роботи', introduction: 'Вступ', conclusions: 'Висновки', contents: 'Зміст',
   references: 'Перелік посилань', references_course: 'Перелік джерел посилання',
   abbreviations: 'Скорочення та умовні познаки', appendix: 'Додаток', figure: 'Рисунок', table: 'Таблиця',
-  listing: 'Лістинг', section: 'Розділ', subsection: 'Підрозділ', item: 'Пункт', untitled: 'Без назви',
+  listing: 'Лістинг', section: 'Розділ', subsection: 'Підрозділ', item: 'Пункт', subitem: 'Підпункт', untitled: 'Без назви',
   appendix_letters: APPENDIX_LETTERS,
 };
 const DSTU_LAYOUT = { font_pt: 14, caption_sep: ' – ', h1_upper: true, reference_format: '{n}. {text}' };
@@ -223,13 +223,15 @@ function docLocale(doc = {}) {
 }
 const newItem = withSubs => ({ title: '', blocks: [newTextBlock()], ...(withSubs ? { subsections: [] } : {}) });
 
-// Sections nest three levels deep (1, 1.1, 1.1.1); appendix: true marks ДОДАТОК А, Б, ...
+// Sections nest four levels deep (1, 1.1, 1.1.1, 1.1.1.1 — розділ, підрозділ, пункт, підпункт; the
+// last one is not in ЗМІСТ); appendix: true marks ДОДАТОК А, Б, ...
+const MAX_DEPTH = 4;
 function toEditableSections(raw) {
   const item = (s, depth) => {
     const blocks = itemBlocks(s).map(b => b.type === 'table'
       ? { ...b, rows: (b.rows || []).map(r => [...r]) } : { ...b });
     const out = { title: s.title || '', blocks: blocks.length ? blocks : [newTextBlock()] };
-    if (depth < 3) out.subsections = (s.subsections || []).map(c => item(c, depth + 1));
+    if (depth < MAX_DEPTH) out.subsections = (s.subsections || []).map(c => item(c, depth + 1));
     if (depth === 1 && s.appendix) out.appendix = true;
     if (depth === 1 && s.conclusions) out.conclusions = s.conclusions;
     return out;
@@ -242,11 +244,11 @@ function sectionsPayload(list) {
     .map(b => b.type === 'text' ? { type: 'text', text: b.text || '' }
       : b.type === 'code' ? { type: 'code', code: b.code || '', language: b.language || 'python' }
       : b.type === 'table' ? { type: 'table', caption: b.caption || '', header: b.header ?? 1, rows: b.rows || [] }
-      : { type: 'formula', latex: b.latex || '' })
+      : { type: 'formula', latex: b.latex || '', ...(b.numbered === false ? { numbered: false } : {}) })
     .filter(b => !(b.type === 'text' && !b.text.trim()));
   const item = (s, depth) => ({
     title: s.title, blocks: blocks(s),
-    ...(depth < 3 ? { subsections: (s.subsections || []).map(c => item(c, depth + 1)) } : {}),
+    ...(depth < MAX_DEPTH ? { subsections: (s.subsections || []).map(c => item(c, depth + 1)) } : {}),
     ...(depth === 1 && s.appendix ? { appendix: true } : {}),
     ...(depth === 1 && !s.appendix && (s.conclusions || '').trim() ? { conclusions: s.conclusions } : {}),
   });
@@ -1899,18 +1901,19 @@ const pathMaps = {
     if (q[d - 1] > t[d - 1]) q[d - 1] -= 1;
     return q.join('.');
   },
+  // deeper parts of a path (1.0.2.3) are kept as they are
   removeSection: i => p => {
     if (p === 'u') return p;
-    const [a, b] = p.split('.').map(Number);
+    const [a, ...rest] = p.split('.').map(Number);
     if (a === i) return null;
-    return a > i ? [a - 1, b].filter(x => x !== undefined).join('.') : p;
+    return a > i ? [a - 1, ...rest].join('.') : p;
   },
   removeSubsection: (i, j) => p => {
     if (p === 'u') return p;
-    const [a, b] = p.split('.').map(Number);
+    const [a, b, ...rest] = p.split('.').map(Number);
     if (a !== i || b === undefined) return p;
     if (b === j) return null;
-    return b > j ? `${a}.${b - 1}` : p;
+    return b > j ? [a, b - 1, ...rest].join('.') : p;
   },
   swapSections: (i, k) => p => {
     if (p === 'u') return p;
@@ -2069,7 +2072,7 @@ function addChild(path) {
   const item = blockAt(path);
   const depth = String(path).split('.').length;
   item.subsections = item.subsections || [];
-  item.subsections.push(newItem(depth < 2));
+  item.subsections.push(newItem(depth + 1 < MAX_DEPTH));
   renderSections();
   focusItem(`${path}.${item.subsections.length - 1}`);
 }
@@ -2140,7 +2143,8 @@ function blockCardHtml(path, k, b, total, no) {
         <div class="formula-row">
           <textarea class="formula-src" rows="1" spellcheck="false" data-f="latex"
                     placeholder="\\frac{1}{n}\\sum_{i=1}^{n} x_i">${esc(b.latex)}</textarea>
-          <span class="formula-no">(${no})</span>
+          <button type="button" class="formula-no ${no ? '' : 'off'}" data-bact="numbered"
+                  title="${no ? 'Прибрати номер: на формулу немає посилання в тексті' : 'Пронумерувати формулу'}">${no ? `(${no})` : 'без номера'}</button>
         </div>
         <div class="snippets">
           ${MATH_SNIPPETS.map(([label], n) => `<button type="button" class="snip" data-snip="${n}" title="${esc(MATH_SNIPPETS[n][1])}">${esc(label)}</button>`).join('')}
@@ -2161,7 +2165,7 @@ function itemBodyHtml(path, item, ctx) {
   const id = String(path).replaceAll('.', '-');
   const blocks = item.blocks.map((b, k) => {
     let no = '';
-    if (b.type === 'formula') no = `${ctx.label}.${++ctx.f}`;
+    if (b.type === 'formula' && b.numbered !== false) no = `${ctx.label}.${++ctx.f}`;
     if (b.type === 'table') no = ctx.local ? `${ctx.label}.${++ctx.t.n}` : String(++ctx.t.n);
     return blockCardHtml(path, k, b, item.blocks.length, no);
   }).join('');
@@ -2180,20 +2184,28 @@ function itemBodyHtml(path, item, ctx) {
             ${ICONS.image} Перетягніть зображення або натисніть, щоб вибрати
           </div>
           <input type="file" id="fu-${id}" accept="image/*" multiple style="display:none" data-file-input="${path}">
+          ${!String(path).includes('.') && sections[Number(path)]?.appendix ? `
+          <div class="doc-row">
+            <button type="button" class="btn btn-ghost btn-sm" data-doc-upload="${path}"
+                    title="Документ із самостійним значенням: його сторінки підуть після аркуша «ДОДАТОК» і продовжать нумерацію">
+              ${ICONS.file} Вставити PDF-документ</button>
+            <span class="text-sm text-muted">Сторінки документа стануть окремими сторінками додатка, з номерами</span>
+            <input type="file" id="fd-${id}" accept="application/pdf,.pdf" style="display:none" data-doc-input="${path}">
+          </div>` : ''}
           <div class="img-grid" id="imgs-${id}"></div>
         </div>`;
 }
 
-const CHILD_NAME = { 1: 'Підрозділ', 2: 'Пункт' };
+const CHILD_NAME = { 1: 'Підрозділ', 2: 'Пункт', 3: 'Підпункт' };
 
 function itemHtml(path, item, depth, label, ctx) {
   const id = path.replaceAll('.', '-');
   const ph = depth === 1 ? (item.appendix ? 'Назва додатка...' : 'Назва розділу...')
-    : depth === 2 ? 'Назва підрозділу...' : 'Назва пункту...';
-  const kids = depth < 3
+    : depth === 2 ? 'Назва підрозділу...' : depth === 3 ? 'Назва пункту...' : 'Назва підпункту...';
+  const kids = depth < MAX_DEPTH
     ? (item.subsections || []).map((sub, k) => itemHtml(`${path}.${k}`, sub, depth + 1, `${label}.${k + 1}`, ctx)).join('')
     : '';
-  const addKid = depth < 3
+  const addKid = depth < MAX_DEPTH
     ? `<div><button class="btn btn-ghost btn-sm" data-add-child="${path}">${ICONS.plus} ${CHILD_NAME[depth]} ${label}.${(item.subsections || []).length + 1}</button></div>`
     : '';
   return `
@@ -2351,6 +2363,12 @@ function onBlocksClick(e) {
     });
     return;
   }
+  if (act === 'numbered') {        // methodology: only the formulas referred to in the text are numbered
+    if (block.numbered === false) delete block.numbered; else block.numbered = false;
+    renderSections();
+    if (reportId) saveReport({ quiet: true });
+    return;
+  }
   if (act === 'del') {
     if (blockFilled(block) && !confirm(`Видалити блок «${BLOCK_LABEL[block.type]}»?`)) return;
     item.blocks.splice(k, 1);
@@ -2410,7 +2428,7 @@ function renderOutline() {
 
 // every section / subsection / point, in document order
 function allItems(list = sections, depth = 1) {
-  return list.flatMap(s => [s, ...(depth < 3 ? allItems(s.subsections || [], depth + 1) : [])]);
+  return list.flatMap(s => [s, ...(depth < MAX_DEPTH ? allItems(s.subsections || [], depth + 1) : [])]);
 }
 
 function updateReadiness() {
@@ -2710,6 +2728,8 @@ function onStructureEvent(e) {
   switch (e.type) {
     case 'click': {
       if (zone) return triggerUpload(zone.dataset.upload);
+      const doc = t.closest('[data-doc-upload]');
+      if (doc) return document.getElementById(`fd-${doc.dataset.docUpload.replaceAll('.', '-')}`)?.click();
       const child = t.closest('[data-add-child]');
       if (child) return addChild(child.dataset.addChild);
       const rm = t.closest('[data-remove-item]');
@@ -2722,6 +2742,7 @@ function onStructureEvent(e) {
       return;
     case 'change':
       if (t.matches('[data-file-input]')) handleFileInput(t, t.dataset.fileInput);
+      if (t.matches('[data-doc-input]')) uploadDocument(t, t.dataset.docInput);
       return;
     case 'dragover':
       if (zone) { e.preventDefault(); zone.classList.add('drag'); }
@@ -2741,6 +2762,33 @@ async function handleDrop(e, i) {
   e.preventDefault();
   const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('image/'));
   await uploadFiles(files, i);
+}
+
+// A PDF document as an appendix (methodology 14.9): the server turns its pages into full-page images
+async function uploadDocument(input, sectionPath) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  if (!reportId) { toast('Спершу збережіть звіт — тоді можна додавати документи', 'err'); return; }
+  if (!(await saveReport({ quiet: true }))) return;     // the server checks that the section is an appendix
+  const btn = document.querySelector(`[data-doc-upload="${sectionPath}"]`);
+  setLoading(btn, true);
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('report_id', reportId);
+    fd.append('section_path', sectionPath);
+    const res = await fetch(`${API_URL}/upload/document`, {
+      method: 'POST', headers: { Authorization: `Bearer ${auth.token()}` }, body: fd,
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Upload failed');
+    const created = await res.json();
+    reportImages.push(...created.map(img => ({ available: true, ...img })));
+    renderImageGrid(String(sectionPath));
+    refreshLive();
+    toast(`Додано сторінок: ${created.length}`);
+  } catch (ex) { toast(`${file.name}: ${ex.message}`, 'err'); }
+  finally { setLoading(btn, false); }
 }
 
 async function handleFileInput(input, i) {
@@ -2792,8 +2840,11 @@ function renderImageGrid(path) {
         : `<button class="img-view" data-imgact="view" title="Переглянути"><img src="${API_URL}${img.url}" alt="" loading="lazy"><span class="img-zoom">${ICONS.expand}</span></button>`}
       <div class="img-meta">
         <span class="img-order">${k + 1}</span>
-        <input class="img-cap" value="${esc(img.caption)}" placeholder="Підпис рисунка" data-imgact="caption">
+        ${img.full_page
+          ? '<span class="img-page text-sm text-muted">Сторінка документа — окрема сторінка, без підпису</span>'
+          : `<input class="img-cap" value="${esc(img.caption)}" placeholder="Підпис рисунка" data-imgact="caption">`}
       </div>
+      ${img.full_page ? '' : `<textarea class="img-legend" rows="1" placeholder="Пояснення під рисунком (необов’язково): 1 – корпус; 2 – кришка" data-imgact="legend">${esc(img.legend || '')}</textarea>`}
       <div class="img-tools">
         <button class="pv-icon-btn" data-imgact="left" title="Раніше" ${k === 0 ? 'disabled' : ''}>${ICONS.left}</button>
         <button class="pv-icon-btn" data-imgact="right" title="Пізніше" ${k === list.length - 1 ? 'disabled' : ''}>${ICONS.right}</button>
@@ -2843,6 +2894,16 @@ function onImageCardEvent(e) {
   const imgId = Number(card.dataset.imgId);
   const img = reportImages.find(i => i.id === imgId);
   const act = el.dataset.imgact;
+  if (e.type === 'input' && act === 'legend') {
+    img.legend = el.value;
+    autoGrow(el);
+    clearTimeout(captionTimers[`l${imgId}`]);
+    captionTimers[`l${imgId}`] = setTimeout(() =>
+      req('PATCH', `/reports/${reportId}/images/${imgId}`, { legend: img.legend })
+        .catch(ex => toast('Пояснення не збережено: ' + ex.message, 'err')), 700);
+    refreshLive();
+    return;
+  }
   if (e.type === 'input' && act === 'caption') {
     img.caption = el.value;
     clearTimeout(captionTimers[imgId]);
@@ -3617,9 +3678,48 @@ const readParas = el => el.innerText.split('\n').map(l => l.trim()).filter(Boole
 ═══════════════════════════════════════════════════════ */
 const docLines = t => String(t || '').split('\n').map(l => l.trim()).filter(Boolean);
 // Paragraphs with inline formulas rendered; editable ones switch to raw text while focused
+// СКОРОЧЕННЯ: alphabetical, Ukrainian first, the abbreviation on the left (backend content.abbreviation_rows)
+const UK_ALPHABET = 'абвгґдеєжзиіїйклмнопрстуфхцчшщьюя';
+function abbreviationRows(text) {
+  const key = s => {
+    const w = s.toLowerCase();
+    const first = [...w].find(ch => /\p{L}/u.test(ch)) || '';
+    const group = UK_ALPHABET.includes(first) ? 0 : /[a-z]/.test(first) ? 1 : 2;
+    return [group, [...w].map(ch => UK_ALPHABET.includes(ch) ? UK_ALPHABET.indexOf(ch) : 100 + ch.codePointAt(0))];
+  };
+  const cmp = (a, b) => {
+    const [ga, ka] = key(a[0]), [gb, kb] = key(b[0]);
+    if (ga !== gb) return ga - gb;
+    for (let i = 0; i < Math.min(ka.length, kb.length); i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
+    return ka.length - kb.length;
+  };
+  return docLines(text).map(line => {
+    const parts = line.split(/\s+[–—-]\s+|\s*[–—]\s*|\s+=\s+/);
+    return parts.length > 1 ? [parts[0].trim(), line.slice(line.indexOf(parts[1], parts[0].length)).trim()] : [line, ''];
+  }).sort(cmp);
+}
+const abbreviationsHtml = text => `<table class="dv-abbr">${abbreviationRows(text).map(([a, b]) =>
+  `<tr><td>${inlineHtml(a)}</td><td>${inlineHtml(b)}</td></tr>`).join('')}</table>`;
+
+// Levels of list items, as backend content.list_levels: «а)» 1st, «1)» 2nd, «–» 3rd level of a complex list
+const LIST_KINDS = [/^[а-яіїєґa-z]\)\s/, /^\d{1,2}[.)]\s/, /^[–—\-•·]\s/];
+function listLevels(lines) {
+  const kinds = lines.map(l => LIST_KINDS.findIndex(re => re.test(l)));
+  const levels = lines.map(() => 0);
+  for (let i = 0; i < lines.length;) {
+    if (kinds[i] < 0) { i++; continue; }
+    let j = i;
+    while (j < lines.length && kinds[j] >= 0) j++;
+    const present = [...new Set(kinds.slice(i, j))].sort((a, b) => a - b);
+    for (let k = i; k < j; k++) levels[k] = present.indexOf(kinds[k]) + 1;
+    i = j;
+  }
+  return levels;
+}
 const mathParas = text => {
   const lines = docLines(text);
-  return lines.length ? lines.map(l => `<p>${inlineHtml(l)}</p>`).join('') : '<p><br></p>';
+  const levels = listLevels(lines);
+  return lines.length ? lines.map((l, i) => `<p${levels[i] > 1 ? ` style="text-indent:calc(var(--indent) * ${levels[i]})"` : ''}>${inlineHtml(l)}</p>`).join('') : '<p><br></p>';
 };
 const blockValueField = b => b.type === 'text' ? 'text' : b.type === 'code' ? 'code' : b.type === 'table' ? 'caption' : 'latex';
 
@@ -3719,7 +3819,7 @@ function abstractSheetHtml(doc, images, loc, editAttr, textBlock) {
   const sections = doc.sections || [];
   const items = list => list.flatMap(s => [s, ...items(s.subsections || [])]);
   const tables = items(sections).reduce((n, s) => n + (s.blocks || []).filter(b => b.type === 'table' && (b.rows || []).some(r => r.some(c => String(c || '').trim()))).length, 0);
-  const figures = (images || []).filter(i => i.available !== false).length;
+  const figures = (images || []).filter(i => i.available !== false && !i.full_page).length;
   const sources = (doc.bibliography || []).filter(r => String(r || '').trim()).length;
   const appendices = sections.filter(s => s.appendix).length;
   const pages = '<span class="dv-pages" title="Кількість сторінок MLGR порахує в документі (вкладка PDF)">N</span>';
@@ -3773,19 +3873,20 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
   const itemHtml = (item, path, depth, label, ctx) => {
     const isApp = depth === 1 && item.appendix;
     const tag = `h${depth}`;
-    const place = depth === 1 ? (isApp ? 'Назва додатка' : 'Назва розділу') : depth === 2 ? 'Назва підрозділу' : 'Назва пункту';
-    const title = item.title.trim() || (depth === 1 ? (isApp ? '' : `${T.section} ${label}`) : `${depth === 2 ? T.subsection : T.item} ${label}`);
+    const place = depth === 1 ? (isApp ? 'Назва додатка' : 'Назва розділу') : depth === 2 ? 'Назва підрозділу' : depth === 3 ? 'Назва пункту' : 'Назва підпункту';
+    const title = item.title.trim() || (depth === 1 ? (isApp ? '' : `${T.section} ${label}`)
+      : `${depth === 2 ? T.subsection : depth === 3 ? T.item : (T.subitem || T.item)} ${label}`);
     const no = k => ctx.local ? `${ctx.sec}.${++ctx.c[k]}` : String(++global[k]);
-    toc.push([isApp ? `${tocUp(T.appendix)} ${label} ${item.title.trim()}` : `${label} ${depth === 1 ? tocUp(title) : title}`, Math.min(depth, 3), path, label, isApp]);
+    if (depth < 4) toc.push([isApp ? `${tocUp(T.appendix)} ${label} ${item.title.trim()}` : `${label} ${depth === 1 ? tocUp(title) : title}`, depth, path, label, isApp]);
     // a heading with nothing under it before the next heading (report_outline.py: no blank lines between them)
     const bare = !item.blocks.some(b => b.type !== 'text' || (b.text || '').trim()) && !imagesIn(images, path).length
-      && depth < 3 && (item.subsections || []).length > 0;
+      && depth < MAX_DEPTH && (item.subsections || []).length > 0;
 
     let html = `
         ${depth === 1 ? pagebreak : ''}
         <div class="dv-block depth-${depth} ${bare ? 'dv-bare' : ''}" id="dv-${path.replaceAll('.', '-')}" data-path="${path}">
           ${editable ? `<div class="dv-hover">
-            ${depth < 3 ? `<button data-act="sub" data-path="${path}" title="Додати ${depth === 1 ? 'підрозділ' : 'пункт'}">${ICONS.plus} ${depth === 1 ? 'Підрозділ' : 'Пункт'}</button>` : ''}
+            ${depth < MAX_DEPTH ? `<button data-act="sub" data-path="${path}" title="Додати ${CHILD_NAME[depth].toLowerCase()}">${ICONS.plus} ${CHILD_NAME[depth]}</button>` : ''}
             <button data-act="addtext" data-path="${path}" title="Додати абзац тексту">${ICONS.text} Текст</button>
             <button data-act="addcode" data-path="${path}" title="Додати лістинг коду">${ICONS.code} Код</button>
             <button data-act="addformula" data-path="${path}" title="Додати формулу">${ICONS.sigma} Формула</button>
@@ -3819,7 +3920,7 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
           }).join('')}</tr>`).join('')}</table></div>`;
       } else {
         html += `<div class="dv-blk dv-formula">${del}
-          <div class="dv-f-row"><span></span><span class="dv-f-math">${mathHtml(b.latex, true) || (editable ? '<span class="dv-f-empty">формула</span>' : '')}</span><span class="dv-f-no">(${ctx.sec}.${++ctx.c.formula})</span></div>
+          <div class="dv-f-row"><span></span><span class="dv-f-math">${mathHtml(b.latex, true) || (editable ? '<span class="dv-f-empty">формула</span>' : '')}</span><span class="dv-f-no">${b.numbered === false ? '' : `(${ctx.sec}.${++ctx.c.formula})`}</span></div>
           ${editable ? `<code class="dv-f-src" ${editAttr(bind, 'LaTeX формули, напр. \\frac{a}{b}')}>${esc(b.latex)}</code>` : ''}
         </div>`;
       }
@@ -3827,10 +3928,20 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
 
     const figs = imagesIn(images, path);
     figs.forEach((img, k) => {
+      if (img.full_page) {          // a page of a document in an appendix: a page of its own, no caption
+        html += `${pagebreak || '<div class="dv-pagebreak" aria-hidden="true"><span>нова сторінка</span></div>'}
+          <figure class="dv-fig dv-page-img" data-img="${img.id}">
+          ${img.available === false ? '<div class="dv-fig-lost">Файл втрачено на сервері — видаліть сторінку і вставте документ ще раз</div>'
+            : `<img src="${API_URL}${img.url}" alt="" ${editable ? `data-act="viewimg" data-img="${img.id}" title="Переглянути"` : ''}>`}
+          ${editable ? `<div class="dv-fig-tools"><button data-act="delimg" data-img="${img.id}" title="Видалити сторінку">${ICONS.trash}</button></div>` : ''}
+          </figure>`;
+        return;
+      }
       html += `<figure class="dv-fig" data-img="${img.id}">
           ${img.available === false
             ? `<div class="dv-fig-lost">Файл рисунка втрачено на сервері — видаліть його і завантажте ще раз</div>`
             : `<img src="${API_URL}${img.url}" alt="" ${editable ? `data-act="viewimg" data-img="${img.id}" title="Переглянути"` : ''}>`}
+          ${(img.legend || '').trim() ? `<div class="dv-legend">${docLines(img.legend).map(l => `<p>${inlineHtml(l)}</p>`).join('')}</div>` : ''}
           <figcaption>${esc(T.figure)} ${no('figure')}${esc(sep)}<span ${editAttr(`img|${img.id}`, 'підпис рисунка')}>${esc(img.caption)}</span></figcaption>
           ${editable ? `<div class="dv-fig-tools">
             <button data-act="imgup" data-img="${img.id}" title="Раніше" ${k === 0 ? 'disabled' : ''}>${ICONS.up}</button>
@@ -3840,7 +3951,7 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
         </figure>`;
     });
     html += '</div>';
-    if (depth < 3) (item.subsections || []).forEach((sub, k) => { html += itemHtml(sub, `${path}.${k}`, depth + 1, `${label}.${k + 1}`, ctx); });
+    if (depth < MAX_DEPTH) (item.subsections || []).forEach((sub, k) => { html += itemHtml(sub, `${path}.${k}`, depth + 1, `${label}.${k + 1}`, ctx); });
     return html;
   };
 
@@ -3887,7 +3998,9 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
         <p class="dv-note">Зміст складається автоматично; номери сторінок з'являться в документі (вкладка PDF).</p>
       </section>`) + `
       <section class="dv-sheet dv-body ${sheet.cls} ${essayLike ? 'is-essay' : ''} ${course ? 'is-course' : ''}" style="${sheet.style}" lang="${loc.lang}">
-        ${abbreviations ? `<h1 class="dv-h">${esc(T.abbreviations)}</h1>${textBlock('meta|abbreviations', 'Термін – пояснення', meta.abbreviations)}${pagebreak}` : ''}
+        ${abbreviations ? `<h1 class="dv-h">${esc(T.abbreviations)}</h1>${editable
+          ? textBlock('meta|abbreviations', 'Термін – пояснення', meta.abbreviations) + '<p class="dv-note">У документі скорочення стануть за абеткою, у два стовпці.</p>'
+          : abbreviationsHtml(meta.abbreviations)}${pagebreak}` : ''}
         <h1 class="dv-h">${esc(front.title)}</h1>
         ${textBlock(front.bind, front.ph, front.text)}
         ${main}
@@ -4299,7 +4412,7 @@ async function openPreview(id, title, opts = {}) {
     } else if (act === 'sub') {
       const depth = path.split('.').length;
       block.subsections = block.subsections || [];
-      block.subsections.push(newItem(depth < 2));
+      block.subsections.push(newItem(depth + 1 < MAX_DEPTH));
       touch(); render();
       focusBind(`sec|${path}.${block.subsections.length - 1}`);
     } else if (act === 'addtext' || act === 'addcode' || act === 'addformula' || act === 'addtable') {

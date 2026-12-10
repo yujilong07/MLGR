@@ -561,6 +561,11 @@ img.brand-mark { display: block; background: none; border-radius: 7px; }
 .img-meta { display: flex; align-items: center; gap: 8px; padding: 8px 8px 0; }
 .img-order { flex-shrink: 0; min-width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: var(--bg-muted); border: 1px solid var(--border); font: 500 0.72rem var(--mono); color: var(--fg-2); }
 .img-cap { height: 30px; padding: 4px 8px; font-size: 0.8rem; box-shadow: none; }
+.img-legend { margin: 0 8px 6px; width: calc(100% - 16px); min-height: 30px; padding: 4px 8px; font-size: 0.78rem; box-shadow: none; resize: vertical; }
+.img-page { padding: 4px 0; }
+.doc-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.dv-legend p { text-indent: 0 !important; text-align: center !important; }
+.dv-page-img img { max-width: 100%; border: 1px solid #ddd; }
 .img-tools { display: flex; align-items: center; gap: 2px; padding: 6px 6px 6px; }
 .img-tools-gap { flex: 1; }
 .img-tools .pv-icon-btn:disabled { opacity: 0.3; cursor: default; }
@@ -899,7 +904,7 @@ body.pv-open { overflow: hidden; }
 h1.dv-h { text-align: center; text-transform: uppercase; }
 h2.dv-h { text-align: left; text-indent: var(--indent); }
 .dv-body h1.dv-h { margin-bottom: calc(var(--line) * var(--h1-after)); }
-.dv-body h2.dv-h, .dv-body h3.dv-h { margin-top: calc(var(--line) * var(--sub-before)); margin-bottom: calc(var(--line) * var(--sub-after)); }
+.dv-body h2.dv-h, .dv-body h3.dv-h, .dv-body h4.dv-h { margin-top: calc(var(--line) * var(--sub-before)); margin-bottom: calc(var(--line) * var(--sub-after)); }
 /* a heading right under another one: no blank lines before it; with "tight" none after the first either */
 .dv-body .dv-bare + .dv-block > .dv-h { margin-top: 0; }
 .dv-body.tight .dv-bare > .dv-h { margin-bottom: 0; }
@@ -907,6 +912,9 @@ h2.dv-h { text-align: left; text-indent: var(--indent); }
 .where-flush .dv-where .dv-text > p:first-child { text-indent: 0; }
 .dv-num { user-select: none; }
 .dv-cap-left { text-indent: 0 !important; text-align: left !important; }
+.dv-abbr { width: 100%; border-collapse: collapse; }
+.dv-abbr td { padding: 0; vertical-align: top; text-align: left; }
+.dv-abbr td:first-child { width: 30%; padding-right: 6pt; }
 .dv-code { margin: 0; font: var(--code)/calc(var(--code) * 1.13) "Courier New", "Liberation Mono", monospace; white-space: pre-wrap; tab-size: 4; }
 .dv-fig { position: relative; margin: 0; text-align: center; }
 .dv-fig img { display: block; max-width: 127mm; max-height: 170mm; margin: 0 auto; }
@@ -915,8 +923,8 @@ h2.dv-h { text-align: left; text-indent: var(--indent); }
 /* Switches of the format profile (docLocale().sheet) */
 .h1-plain h1.dv-h, .h1-plain .dv-h.dv-app .dv-num { text-transform: none; }
 .h1-left h1.dv-h { text-align: left; }
-.sub-flat h2.dv-h, .sub-flat h3.dv-h { text-indent: 0; }
-.h3-italic h3.dv-h { font-style: italic; }
+.sub-flat h2.dv-h, .sub-flat h3.dv-h, .sub-flat h4.dv-h { text-indent: 0; }
+.h3-italic h3.dv-h, .h3-italic h4.dv-h { font-style: italic; }
 .tcap-center .dv-table .dv-cap-left { text-align: center !important; }
 .dv-body.text-left p { text-align: left; }
 /* The form shows only what the document's standard uses */
@@ -1056,7 +1064,10 @@ code.math-src { font: 0.85em var(--mono); color: var(--fg-2); background: var(--
 .formula-view .katex-display { margin: 0; }
 .formula-row { display: flex; align-items: flex-start; gap: 10px; }
 .formula-src { flex: 1; min-height: 38px; font: 0.85rem/1.5 var(--mono); }
-.formula-no { padding-top: 8px; font: 500 0.85rem var(--mono); color: var(--fg-2); white-space: nowrap; }
+.formula-no { align-self: flex-start; margin-top: 4px; padding: 4px 6px; border: 1px dashed transparent; border-radius: var(--r-sm);
+              background: none; font: 500 0.85rem var(--mono); color: var(--fg-2); white-space: nowrap; cursor: pointer; }
+.formula-no:hover { border-color: var(--border-strong); color: var(--fg); }
+.formula-no.off { font: italic 0.78rem var(--sans); color: var(--fg-3); }
 .snippets, .tex-toolbar { display: flex; flex-wrap: wrap; gap: 4px; }
 .snip {
   display: inline-flex; align-items: center; gap: 5px;
@@ -1553,16 +1564,16 @@ body:not([data-kind="course"]):not([data-kind="thesis"]) .course-only { display:
 .tbl-actions .btn { height: 28px; padding: 0 10px; }
 
 /* nested items in the form */
-.section-item.depth-3 { background: var(--bg); border-style: dashed; }
-.section-item.depth-3 .section-head { padding-left: 10px; }
+.section-item.depth-3, .section-item.depth-4 { background: var(--bg); border-style: dashed; }
+.section-item.depth-3 .section-head, .section-item.depth-4 .section-head { padding-left: 10px; }
 .ol-group { margin: 10px 8px 2px; font-size: 0.72rem; font-weight: 500; color: var(--fg-3); text-transform: uppercase; letter-spacing: 0.04em; }
 
 /* document view: course work */
-h3.dv-h { text-align: left; text-indent: var(--indent); }
+h3.dv-h, h4.dv-h { text-align: left; text-indent: var(--indent); }
 .dv-h.dv-app { display: flex; flex-direction: column; align-items: center; gap: 0; }
 .dv-h.dv-app .dv-num { text-transform: uppercase; }
 .dv-h.dv-app .dv-app-title { text-transform: none; }
-.dv-block.depth-2, .dv-block.depth-3 { position: relative; }
+.dv-block.depth-2, .dv-block.depth-3, .dv-block.depth-4 { position: relative; }
 .dv-grid { width: 100%; border-collapse: collapse; font-size: var(--tbl); line-height: 1.25; }
 .dv-grid th, .dv-grid td { border: 1px solid #000; padding: 2pt 5pt; vertical-align: top; text-align: left; font-weight: normal; }
 .dv-grid th { font-weight: bold; text-align: center; }

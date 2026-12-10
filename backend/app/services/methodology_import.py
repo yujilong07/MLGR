@@ -32,7 +32,7 @@ from app.database import engine
 from app.models.report import MethodologyImport
 from app.services import ai_service
 from app.services.methodology_text import RULE_WORDS, group, segments, set_aside
-from app.services.profiles import CHECKER_HOW, KINDS, PRESETS, ProfileData
+from app.services.profiles import ADDED_HOW, CHECKER_HOW, KINDS, PRESETS, ProfileData
 
 logger = structlog.get_logger().bind(service="methodology")
 
@@ -133,16 +133,20 @@ CHECKED = {
     "checker": ("text checker: units, numbers, decimal comma, signs, references to figures/tables/sources and their order", CHECKER_HOW),
 }
 
-# what MLGR will do: name -> (for the model, for the student)
-PLANNED = {
-    "heading_level4": ("4th heading level", "Четвертий рівень нумерації (1.1.1.1) буде додано."),
-    "figure_legend": ("explanatory data under a figure", "Окреме поле для пояснювальних даних рисунка буде додано."),
-    "table_continuation": ("\"Continuation of table N\"", "Напис «Продовження таблиці …» буде додано; поки його можна вписати у Word."),
-    "formula_unnumbered": ("formula without number", "Можливість не нумерувати окрему формулу буде додано."),
-    "nested_lists": ("nested lists", "Вкладені переліки з власними відступами буде додано."),
-    "abbreviations_columns": ("abbreviations sorted, two columns", "Сортування скорочень за абеткою і два стовпці буде додано."),
-    "pdf_appendix": ("PDF inserted as appendix", "Вставлення готового документа (PDF) як додатка буде додано."),
+# what was planned and MLGR does now: name -> (for the model, for the student). Shown to the model in
+# the PLANNED line, as before, so the prompt and earlier readings stay valid; the answer is "applied".
+ADDED = {
+    "heading_level4": ("4th heading level", ADDED_HOW["heading_level4"]),
+    "figure_legend": ("explanatory data under a figure", ADDED_HOW["figure_legend"]),
+    "table_continuation": ("\"Continuation of table N\"", ADDED_HOW["table_continuation"]),
+    "formula_unnumbered": ("formula without number", ADDED_HOW["formula_unnumbered"]),
+    "nested_lists": ("nested lists", ADDED_HOW["nested_lists"]),
+    "abbreviations_columns": ("abbreviations sorted, two columns", ADDED_HOW["abbreviations_columns"]),
+    "pdf_appendix": ("PDF inserted as appendix", ADDED_HOW["pdf_appendix"]),
 }
+
+# what MLGR will do: name -> (for the model, for the student)
+PLANNED = {}
 
 STATUS_FROM_TYPE = {"setting": "applied", "auto": "applied", "planned": "planned", "student": "student",
                     "manual": "manual", "info": "info"}
@@ -154,7 +158,7 @@ UNREAD = "Прочитано без моделі: схоже на вимогу �
 
 def _catalogue() -> str:
     line = lambda table, at: "; ".join(f"{name}: {entry[at]}" for name, entry in table.items())
-    return f"SETTINGS: {line(SETTINGS, 1)}\nAUTO: {line(AUTO, 0)}\nPLANNED: {line({**CHECKED, **PLANNED}, 0)}"
+    return f"SETTINGS: {line(SETTINGS, 1)}\nAUTO: {line(AUTO, 0)}\nPLANNED: {line({**CHECKED, **ADDED, **PLANNED}, 0)}"
 
 
 _SYSTEM = """Classify the numbered sentences [n] of a university methodology (rules for formatting students' works) for MLGR, an app that lays works out.
@@ -491,14 +495,16 @@ def _apply_settings(data: dict, raw: dict, n: str, set_by: dict) -> tuple[str, s
 
 def _named(data: dict, raw: dict, name: str, n: str, set_by: dict) -> tuple[str, str]:
     """An "auto" or "planned" answer, by the name it gives — which may be from any of the lists."""
-    if name not in AUTO and name not in PLANNED and name not in CHECKED and name not in SETTINGS:
+    if name not in AUTO and name not in ADDED and name not in PLANNED and name not in CHECKED and name not in SETTINGS:
         # "checker_units", "auto_toc": the known name inside the one the model gave
-        found = [known for known in (*AUTO, *CHECKED, *PLANNED, *SETTINGS) if re.search(rf"(^|_){known}(_|$)", name)]
+        found = [known for known in (*AUTO, *CHECKED, *ADDED, *PLANNED, *SETTINGS) if re.search(rf"(^|_){known}(_|$)", name)]
         name = max(found, key=len) if found else name
     if name in AUTO:
         return "applied", AUTO[name][1]
     if name in CHECKED:
         return "check", CHECKED[name][1]
+    if name in ADDED:
+        return "applied", ADDED[name][1]
     if name in PLANNED:
         return "planned", PLANNED[name][1]
     if name in SETTINGS:

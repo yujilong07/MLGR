@@ -152,7 +152,8 @@ def test_course_latex_round_trip():
     assert "\\subsubsection{Остання група Ассура}" in src and "\\appendix" in src and "\\begin{tabular}" in src
     parsed = parse_latex_body(src, "course", set())
     assert parsed["warnings"] == []
-    assert parsed["abbreviations"] == r.meta["abbreviations"]
+    # alphabetical in the document, so in the source too (ДСТУ 3008:2015)
+    assert parsed["abbreviations"] == "ВПС – видавничо-поліграфічна справа\nКП – курсовий проєкт"
     assert parsed["introduction"] == r.introduction
     first = parsed["sections"][0]
     table = first["subsections"][0]["blocks"][0]
@@ -202,4 +203,4 @@ def test_image_in_a_level_three_item(client, auth_headers, report_id):
     r = client.patch(f"/reports/{report_id}/images/{img['id']}", headers=auth_headers, json={"section_path": "1.0.2"})
     assert r.status_code == 200 and r.json()["section_path"] == "1.0.2"
     assert client.patch(f"/reports/{report_id}/images/{img['id']}", headers=auth_headers,
-                        json={"section_path": "1.0.2.3"}).status_code == 422
+                        json={"section_path": "1.0.2.3.4"}).status_code == 422

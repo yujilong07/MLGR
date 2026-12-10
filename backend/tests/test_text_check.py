@@ -153,7 +153,7 @@ def test_checker_instructions():
     statuses = {i.id: i.status for i in NURE_ECON_2022}
     assert all(statuses[n] == "check" for n in ("1.15", "4.2", "5.2", "5.4", "5.11", "7.4", "8.12", "9.1", "11.1",
                                                  "11.3", "13.2", "13.3"))
-    assert statuses["4.3"] == "applied" and statuses["10.5"] == "planned"
+    assert statuses["4.3"] == "applied" and statuses["10.5"] == "check"
     assert not any("Буде в перевірці" in i.how for i in NURE_ECON_2022)
 
 

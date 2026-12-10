@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass
 
 from app.services import locale as doc_locale
-from app.services.content import UNITS_LATIN, UNITS_UK, children, main_and_appendices, units_pattern
+from app.services.content import MAX_DEPTH, UNITS_LATIN, UNITS_UK, children, main_and_appendices, units_pattern
 from app.services.report_outline import (
     Figure, Formula, Heading, References, Table, Text, iter_report_blocks, report_meta, text_lines,
 )
@@ -64,7 +64,7 @@ _STRUCTURE_BEFORE = re.compile(r"(?:рис\w*|табл\w*|формул\w*|роз
                                r"capitol\w*|version\w*|ver\.|v)\s*(?:№\s*)?\(?$|[A-Za-z][\w+#-]*\s+$", re.I)
 # the caption an uploaded image gets (routes/upload.py) until the student writes one
 _PLACEHOLDER_CAPTION = re.compile(r"^Зображення [\d.]+$")
-_LIST_ITEM = re.compile(r"^(?:[–—\-•·]\s|[а-яіїєґa-z]\)\s|\d{1,2}\)\s)")
+_LIST_ITEM = re.compile(r"^(?:[–—\-•·]\s|[а-яіїєґa-z]\)\s|\d{1,2}\)\s)\s*")
 
 
 @dataclass
@@ -175,8 +175,11 @@ class _Checker:
                     for cell in row:
                         for line in text_lines(cell):
                             yield block.at, line, "table"
-            elif isinstance(block, Figure) and (block.caption or "").strip():
-                yield block.at, block.caption.strip(), "caption"
+            elif isinstance(block, Figure) and not block.full_page:
+                for line in text_lines(block.legend):
+                    yield block.at, line, "caption"
+                if (block.caption or "").strip():
+                    yield block.at, block.caption.strip(), "caption"
         if self.kind == "thesis":
             for line in text_lines(report_meta(self.report).get("abstract")):
                 yield "abstract", line, "abstract"
@@ -241,11 +244,19 @@ class _Checker:
             if section != previous_at:
                 previous = None
             for line in text_lines(block.text):
-                item = bool(_LIST_ITEM.match(line))
+                item = _LIST_ITEM.match(line)
                 if item and previous is not None and not previous[1] and not previous[0].rstrip().endswith(":"):
                     self.add("lists", "Перед переліком ставлять двокрапку.", block.at, previous[0],
                              max(0, len(previous[0]) - 1), len(previous[0]))
-                previous = (line, item)
+                if item:
+                    # «– Швидкість;»: an item starts with a small letter (not an abbreviation or a name in Latin)
+                    word = re.match(r"\w+", line[item.end():])
+                    if word and word.group(0)[0].isupper() and re.match(r"[А-ЯІЇЄҐ]", word.group(0)) \
+                            and not any(ch.isupper() for ch in word.group(0)[1:]):
+                        start = item.end()
+                        self.add("lists", "Позицію переліку починають з малої літери (якщо це не власна назва).",
+                                 block.at, line, start, start + 1)
+                previous = (line, bool(item))
             previous_at = section
 
     # ── headings ──
@@ -256,7 +267,7 @@ class _Checker:
             title = (item.get("title") or "").strip()
             if title:
                 self.heading(title, path)
-            for k, sub in enumerate(children(item) if depth < 3 else []):
+            for k, sub in enumerate(children(item) if depth < MAX_DEPTH else []):
                 walk(sub, f"{path}.{k}", depth + 1)
         for idx, section in main + appendices:
             walk(section, str(idx), 1)
@@ -277,8 +288,9 @@ class _Checker:
     # ── captions ──
     def captions(self):
         for block in self.blocks:
-            caption = (block.caption or "").strip() if isinstance(block, Figure) else ""
-            if isinstance(block, Figure) and (not caption or _PLACEHOLDER_CAPTION.match(caption)):
+            figure = isinstance(block, Figure) and not block.full_page
+            caption = (block.caption or "").strip() if figure else ""
+            if figure and (not caption or _PLACEHOLDER_CAPTION.match(caption)):
                 self.add("captions", f"Рисунок {block.number} без назви — допишіть її під рисунком.", block.at)
             elif isinstance(block, Table) and not block.caption:
                 self.add("captions", f"Таблиця {block.number} без назви — допишіть її над таблицею.", block.at)
@@ -300,11 +312,11 @@ class _Checker:
             for m in re.finditer(rf"\(({_NUM})\)", plain):          # «з (1.2) випливає»
                 cited["formula"].add(m.group(1))
         for block in self.blocks:
-            if isinstance(block, Figure) and block.number not in cited["figure"]:
+            if isinstance(block, Figure) and block.number and block.number not in cited["figure"]:
                 self.add("figure_refs", f"На рисунок {block.number} немає посилання в тексті.", block.at)
             elif isinstance(block, Table) and block.number not in cited["table"]:
                 self.add("table_refs", f"На таблицю {block.number} немає посилання в тексті.", block.at)
-            elif isinstance(block, Formula) and block.number not in cited["formula"]:
+            elif isinstance(block, Formula) and block.number and block.number not in cited["formula"]:
                 self.add("formula_refs", f"На формулу ({block.number}) немає посилання в тексті.", block.at)
         for kind, found in styles.items():
             if len(found) == 2:
@@ -355,7 +367,7 @@ class _Checker:
                 break
 
     def run(self) -> list[Finding]:
-        self.structure_numbers = {b.number for b in self.blocks if isinstance(b, (Figure, Table, Formula))}
+        self.structure_numbers = {b.number for b in self.blocks if isinstance(b, (Figure, Table, Formula)) and b.number}
         self.structure_numbers |= {h.text.split(" ", 1)[0] for h in self.blocks if isinstance(h, Heading)}
         text = list(self.lines())
         self.headings()

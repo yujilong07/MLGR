@@ -118,6 +118,8 @@ def _apply_latex(session: Session, report: Report) -> list[str]:
             img.section_path, img.position = fig["section_path"], fig["position"]
             if fig["caption"] is not None:
                 img.caption = fig["caption"]
+            if fig.get("legend") is not None:
+                img.legend = fig["legend"]
         else:
             # Not referenced in the source: kept, but stays out of the document
             img.section_path = UNPLACED
@@ -171,10 +173,11 @@ def upload_image(
     return {"id": image.id, "filename": image.filename, "caption": image.caption}
 
 class ImageUpdate(BaseModel):
-    caption: Optional[str] = None
+    caption: Optional[str] = Field(default=None, max_length=500)
+    legend: Optional[str] = Field(default=None, max_length=2000)     # explanatory data under the figure
     # moves the image when sections are deleted or reordered: "0" / "0.1"
     # "u" — uploaded but not placed in any section (LaTeX mode); not in the document
-    section_path: Optional[str] = Field(default=None, pattern=r"^(\d+(\.\d+){0,2}|u)$")
+    section_path: Optional[str] = Field(default=None, pattern=r"^(\d+(\.\d+){0,3}|u)$")
     position: Optional[int] = Field(default=None, ge=0)
 
 
@@ -183,6 +186,8 @@ def _image_out(image: ReportImage, available: bool = True):
         "id": image.id,
         "url": f"/uploads/{image.filename}",
         "caption": image.caption,
+        "legend": image.legend or "",
+        "full_page": bool(image.full_page),
         "section_path": image.section_path,
         "position": image.position,
         # False for old uploads whose file was wiped from the server before bytes went to the DB

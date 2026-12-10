@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 from app.services import locale as doc_locale
 from app.services.content import (
-    children, item_blocks, main_and_appendices, table_header_rows, table_rows,
+    MAX_DEPTH, TOC_DEPTH, abbreviation_rows, children, formula_numbered, item_blocks, main_and_appendices, table_header_rows, table_rows,
 )
 
 
@@ -84,6 +84,7 @@ class Heading:
     subtitle: str = ""           # appendix name, on its own line under "ДОДАТОК А"
     upper: bool = True           # level-1 headings in capitals (ДСТУ)
     toc_upper: bool = True       # and in ЗМІСТ too
+    in_toc: bool = True          # a підпункт (level 4) is not in ЗМІСТ
     at: str = ""                 # where it comes from (see References below), for the text checker
 
     @property
@@ -122,15 +123,17 @@ class Listing:
 
 @dataclass
 class Figure:
-    number: str
+    number: str              # "" — a page of a document in an appendix
     path: str
     caption: str
     at: str = ""
+    legend: str = ""         # explanatory data: under the figure, above its caption
+    full_page: bool = False  # a page of a PDF document inserted as an appendix: a page of its own
 
 
 @dataclass
 class Formula:
-    number: str
+    number: str              # "" — a formula without a number
     latex: str
     at: str = ""
 
@@ -142,6 +145,18 @@ class Table:
     rows: list
     header: int = 1
     at: str = ""
+
+
+def table_key(n: int) -> str:
+    """The anchor / bookmark of the n-th table of the document (its rows: f"{key}R{row}"). "_Toc…":
+    build_report_pdf collects their pages, and the .docx splits its tables where the PDF does."""
+    return f"_TocT{n:04d}"
+
+
+@dataclass
+class Abbreviations:
+    rows: list               # [(abbreviation, what it stands for)], in alphabetical order
+    at: str = "abbreviations"
 
 
 @dataclass
@@ -199,7 +214,7 @@ def _iter_blocks(report, images=None):
         after = style.h1_space_after if level == 1 else style.sub_space_after
         last_was_heading = True
         return Heading(text, level, f'_Toc{headings:08d}', new_page=new_page and style.new_page_sections,
-                       space_after=after, space_before=before, subtitle=subtitle,
+                       space_after=after, space_before=before, subtitle=subtitle, in_toc=level <= TOC_DEPTH,
                        upper=style.locale.layout.h1_upper, toc_upper=style.locale.layout.toc_upper, at=at)
 
     last_was_formula = False
@@ -229,7 +244,8 @@ def _iter_blocks(report, images=None):
             elif kind == "code" and (block.get("code") or "").strip():
                 yield body(Listing(number("listing", section_label, local), title, block["code"]), at)
             elif kind == "formula" and (block.get("latex") or "").strip():
-                yield body(Formula(number("formula", section_label, local), block["latex"].strip()), at)
+                no = number("formula", section_label, local) if formula_numbered(block) else ""
+                yield body(Formula(no, block["latex"].strip()), at)
             elif kind == "table":
                 rows = table_rows(block)
                 if rows:
@@ -238,22 +254,27 @@ def _iter_blocks(report, images=None):
         for img in images_by_section.get(path, []):
             img_path = os.path.join(uploads_dir, img.filename)
             if os.path.exists(img_path):
-                yield body(Figure(number("figure", section_label, local), img_path, img.caption), path)
+                if getattr(img, "full_page", False):        # not a figure: no number, no caption
+                    yield body(Figure("", img_path, "", full_page=True), path)
+                else:
+                    yield body(Figure(number("figure", section_label, local), img_path, img.caption,
+                                      legend=(getattr(img, "legend", "") or "").strip()), path)
 
     def walk(item, path, label, depth, local, section_label):
         """Content of item, then its sub-items (1.1, 1.1.1)."""
         title = (item.get('title') or '').strip() or f'{words["subsection"]} {label}'
         yield from content(item, title, path, section_label, local)
-        for k, sub in enumerate(children(item) if depth < 3 else []):
+        for k, sub in enumerate(children(item) if depth < MAX_DEPTH else []):
             sub_label = f"{label}.{k + 1}"
-            sub_title = (sub.get('title') or '').strip() or f'{words["subsection" if depth == 1 else "item"]} {sub_label}'
+            default = {1: "subsection", 2: "item"}.get(depth, "subitem")
+            sub_title = (sub.get('title') or '').strip() or f'{words[default]} {sub_label}'
             yield heading(f"{sub_label} {sub_title}", level=depth + 1, at=f"{path}.{k}")
             yield from walk(sub, f"{path}.{k}", sub_label, depth + 1, local, section_label)
 
-    abbreviations = text_lines(report_meta(report).get("abbreviations"))
+    abbreviations = abbreviation_rows(report_meta(report).get("abbreviations"))
     if abbreviations and style.kind != "lab":
         yield heading(words["abbreviations"])
-        yield body(Text("\n".join(abbreviations)), "abbreviations")
+        yield body(Abbreviations(abbreviations))
 
     if style.kind == "lab":
         yield heading(style.front_title)
@@ -306,7 +327,7 @@ def work_counts(report, images=None) -> dict:
     sources and appendices."""
     counts = {"figures": 0, "tables": 0, "sources": 0}
     for block in iter_report_blocks(report, images):
-        if isinstance(block, Figure):
+        if isinstance(block, Figure) and not block.full_page:
             counts["figures"] += 1
         elif isinstance(block, Table):
             counts["tables"] += 1

@@ -16,10 +16,10 @@ import re
 import zipfile
 
 from app.services.content import (
-    bind_units, children, item_blocks, main_and_appendices, split_inline, table_header_rows, table_rows,
+    MAX_DEPTH, abbreviation_rows, bind_units, children, extra_indents, formula_numbered, item_blocks, main_and_appendices, split_inline, table_header_rows, table_rows,
 )
 from app.services import locale as doc_locale
-from app.services.report_outline import doc_style, is_essay, is_where_line, section_conclusions
+from app.services.report_outline import doc_style, is_essay, is_where_line, section_conclusions, text_lines
 from app.services.course_pages import (
     abstract_counts_line, abstract_keywords, abstract_paragraphs, is_thesis, wants_toc,
 )
@@ -61,7 +61,7 @@ def _blocks_to_latex(item, figures, where_flush=False) -> list[str]:
     for block in item_blocks(item):
         kind = block["type"]
         if kind == "text":
-            lines = [inline_to_latex(line.strip()) for line in (block.get("text") or "").split("\n") if line.strip()]
+            lines = _paragraphs(block.get("text"))
             # «де …» under a formula without the paragraph indent
             if where_flush and previous == "formula" and lines and is_where_line(lines[0]):
                 lines[0] = "\\noindent " + lines[0]
@@ -71,47 +71,59 @@ def _blocks_to_latex(item, figures, where_flush=False) -> list[str]:
             code = block["code"].replace("\r\n", "\n").rstrip("\n")
             out.append(f"\\begin{{lstlisting}}[language={lang}]\n{code}\n\\end{{lstlisting}}")
         elif kind == "formula" and (block.get("latex") or "").strip():
-            out.append(f"\\begin{{equation}}\n  {block['latex'].strip()}\n\\end{{equation}}")
+            env = "equation" if formula_numbered(block) else "equation*"
+            out.append(f"\\begin{{{env}}}\n  {block['latex'].strip()}\n\\end{{{env}}}")
         elif kind == "table":
             out.append(_table_to_latex(block))
         previous = kind
     for img in figures:
+        if getattr(img, "full_page", False):        # a page of a document in an appendix
+            out.append(f"\\mlgrpage{{{_image_name(img)}}}")
+            continue
+        legend = "".join(f"  \\mlgrlegend{{{inline_to_latex(line)}}}\n"
+                         for line in text_lines(getattr(img, "legend", "") or ""))
         out.append(
             "\\begin{figure}[h]\n  \\centering\n"
             f"  \\includegraphics[width=0.8\\textwidth]{{{_image_name(img)}}}\n"
+            + legend +
             f"  \\caption{{{inline_to_latex(img.caption or '')}}}\n\\end{{figure}}"
         )
     return out
 
 
 def _table_to_latex(block) -> str:
+    """A longtable: it may go on to the next page, where \\mlgrcont («Продовження таблиці N»)
+    and the header rows are repeated (ДСТУ 3008). \\mlgrcaption is the caption from the left
+    margin (longtable's \\caption is centred on the table); longtable itself counts the table."""
     rows = table_rows(block)
     if not rows:
         return ""
-    header = table_header_rows(block, rows)
-    lines = []
-    for r, row in enumerate(rows):
-        lines.append("  " + " & ".join(inline_to_latex(c) for c in row) + " \\\\ \\hline")
+    header = max(1, table_header_rows(block, rows))
+    line = lambda row: "  " + " & ".join(inline_to_latex(c) for c in row) + " \\\\ \\hline"
+    head = "\n".join(line(row) for row in rows[:header])
     spec = "|" + "l|" * len(rows[0])
-    caption = (block.get("caption") or "").strip()
-    head = f"  \\caption{{{inline_to_latex(caption)}}}\n" if caption else ""
-    del header  # the first row is the header; \hline after every row keeps it simple
-    return ("\\begin{table}[h]\n" + head + f"  \\begin{{tabular}}{{{spec}}}\n  \\hline\n"
-            + "\n".join(lines) + "\n  \\end{tabular}\n\\end{table}")
+    caption = inline_to_latex((block.get("caption") or "").strip())
+    label = lambda text: f"  \\multicolumn{{{len(rows[0])}}}{{@{{}}l@{{}}}}{{{text}}} \\\\\n  \\hline\n"
+    return (f"\\begin{{longtable}}{{{spec}}}\n" + label(f"\\mlgrcaption{{{caption}}}") + head
+            + "\n  \\endfirsthead\n" + label("\\mlgrcont") + head
+            + "\n  \\endhead\n" + "\n".join(line(row) for row in rows[header:]) + "\n\\end{longtable}")
 
 
 def _item_to_latex(item, path, depth, by_path, where_flush=False) -> list[str]:
-    cmd = {1: "section", 2: "subsection", 3: "subsubsection"}[depth]
+    cmd = {1: "section", 2: "subsection", 3: "subsubsection", 4: "paragraph"}[depth]
     out = [f"\\{cmd}{{{inline_to_latex((item.get('title') or '').strip())}}}"]
     out += _blocks_to_latex(item, by_path.get(path, []), where_flush)
-    if depth < 3:
+    if depth < MAX_DEPTH:
         for k, sub in enumerate(children(item)):
             out += _item_to_latex(sub, f"{path}.{k}", depth + 1, by_path, where_flush)
     return out
 
 
 def _paragraphs(text) -> list[str]:
-    return [inline_to_latex(line.strip()) for line in (text or "").split("\n") if line.strip()]
+    """A paragraph per line; an item of a nested list starts \\parindent further per level."""
+    lines = [line.strip() for line in (text or "").split("\n") if line.strip()]
+    return [("\\hspace*{%s\\parindent}" % (extra if extra > 1 else "") if extra else "") + inline_to_latex(line)
+            for line, extra in zip(lines, extra_indents(lines))]
 
 
 def to_latex_body(report, images=None) -> str:
@@ -125,8 +137,12 @@ def to_latex_body(report, images=None) -> str:
     where_flush = not loc.layout.formula_where_indent
     meta = getattr(report, "meta", None) or {}
     abbreviations = (meta.get("abbreviations") or "").strip() if isinstance(meta, dict) else ""
-    if abbreviations and is_essay(report):
-        parts += [f"\\section*{{{words['abbreviations']}}}", *_paragraphs(abbreviations)]
+    rows = abbreviation_rows(abbreviations)
+    if rows and is_essay(report):
+        # a column in alphabetical order: the abbreviation on the left, what it stands for on the right
+        lines = "\n".join(f"  {inline_to_latex(a)} & {inline_to_latex(b)} \\\\" for a, b in rows)
+        parts += [f"\\section*{{{words['abbreviations']}}}",
+                  "\\noindent\\begin{tabular}{@{}p{0.3\\textwidth}p{0.66\\textwidth}@{}}\n" + lines + "\n\\end{tabular}"]
     if is_essay(report):
         parts += [f"\\section*{{{words['introduction']}}}", *_paragraphs(getattr(report, "introduction", ""))]
     else:
@@ -186,6 +202,7 @@ _NOISE = re.compile(
 )
 _CHAPTER_CONCLUSIONS = re.compile(r"(висновки до розділу|conclusions to chapter|conclusioni del capitolo)\s*\d*\.?$",
                                   re.I)
+_HEADING_CMD = {2: "\\subsection", 3: "\\subsubsection", 4: "\\paragraph"}
 _FORMAT_CMDS = ("textbf", "textit", "emph", "underline", "texttt", "textrm", "textsc", "textsf", "mbox", "text")
 
 
@@ -337,7 +354,9 @@ class _Parser:
         # goal / introduction / conclusion are plain text fields
         dest = {"front": self.front, "conclusion": self.conclusion, "references": self.references,
                 "abbreviations": self.abbreviations}[self.target]
-        if block["type"] == "text":
+        if block["type"] == "table" and self.target == "abbreviations":
+            dest += [" – ".join(c for c in row if c.strip()) for row in block["rows"] if any(c.strip() for c in row)]
+        elif block["type"] == "text":
             if self.target == "references":
                 dest += [re.sub(r"^\s*\d+[.)]\s*", "", l) for l in block["text"].split("\n") if l.strip()]
             else:
@@ -375,22 +394,25 @@ class _Parser:
                 section["appendix"] = True
             self.sections.append(section)
             self.target = "section"
-        elif level in (2, 3):
+        else:            # \subsection 2, \subsubsection 3, \paragraph 4 (a підпункт, 1.1.1.1)
             if not self.sections or self.target != "section":
                 self.warn("Підрозділ до першого \\section — створено розділ без назви")
                 self.sections.append({"title": "", "blocks": [], "subsections": []})
                 self.target = "section"
             parent = self.sections[-1]
-            if level == 3:
+            for depth in range(2, level):
                 if not parent["subsections"]:
-                    self.warn("\\subsubsection без \\subsection — створено підрозділ без назви")
+                    self.warn(f"{_HEADING_CMD[level]} без {_HEADING_CMD[depth]} — створено рівень без назви")
                     parent["subsections"].append({"title": "", "blocks": [], "subsections": []})
                 parent = parent["subsections"][-1]
             parent["subsections"].append({"title": title, "blocks": [], "subsections": []})
-        else:
-            # \paragraph: the document has three heading levels
-            self.warn("\\paragraph стає звичайним абзацом")
-            self.add_block({"type": "text", "text": title})
+
+    @staticmethod
+    def formula(latex, numbered):
+        block = {"type": "formula", "latex": " ".join(latex.split())}
+        if not numbered:
+            block["numbered"] = False
+        return block
 
     def figure(self, body):
         names = re.findall(r"\\includegraphics\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}", body)
@@ -399,10 +421,14 @@ class _Parser:
         if cap_pos != -1:
             caption_src, _ = _braced_arg(body, cap_pos + len("\\caption"))
             caption = self.text_to_plain(caption_src)
+        legend, pos = [], 0
+        while (at := body.find("\\mlgrlegend", pos)) != -1:
+            line, pos = _braced_arg(body, at + len("\\mlgrlegend"))
+            legend.append(self.text_to_plain(line))
         for name in names:
-            self.place_image(name, caption)
+            self.place_image(name, caption, "\n".join(l for l in legend if l))
 
-    def place_image(self, name, caption):
+    def place_image(self, name, caption, legend=None):
         m = re.search(r"img-(\d+)", name)
         if not m or int(m.group(1)) not in self.image_ids:
             self.warn(f"Зображення «{name}» не знайдено серед завантажених — додайте його кнопкою «Рисунок»")
@@ -413,7 +439,7 @@ class _Parser:
             return
         position = sum(1 for f in self.figures if f["section_path"] == path)
         self.figures.append({"image_id": int(m.group(1)), "section_path": path, "position": position,
-                             "caption": caption})
+                             "caption": caption, "legend": legend})
 
     def table(self, env, body):
         """table (with \\caption) around a tabular, or a bare tabular / longtable."""
@@ -432,6 +458,20 @@ class _Parser:
         for _ in range(2 if env in ("tabularx", "tabular*") else 1):
             _, pos = _braced_arg(body, pos)
         body = body[pos:]
+        if env == "longtable":
+            # the header repeated on the next pages (\\endfirsthead … \\endhead) is not a row of the table
+            first = body.find("\\endfirsthead")
+            head_end = body.find("\\endhead", first) if first != -1 else -1
+            if head_end != -1:
+                body = body[:first] + body[head_end + len("\\endhead"):]
+            cmd = "\\mlgrcaption" if "\\mlgrcaption" in body else "\\caption"
+            cap = body.find(cmd)
+            if cap != -1:            # the caption's row is not a row of the table either
+                text, end = _braced_arg(body, cap + len(cmd))
+                caption = caption or self.text_to_plain(text)
+                start = body.rfind("\\\\", 0, cap)
+                row_end = re.compile(r"\\\\(?:\[[^\]]*\])?").search(body, end)
+                body = body[:start + 2 if start != -1 else 0] + body[row_end.end() if row_end else end:]
         body = re.sub(r"\\(hline|toprule|midrule|bottomrule|endhead|endfirsthead|endfoot|endlastfoot)\b|\\cline\{[^{}]*\}", " ", body)
         rows = []
         for raw in re.split(r"\\\\(?:\[[^\]]*\])?", body):
@@ -467,7 +507,7 @@ class _Parser:
         r"|\\begin\{([a-zA-Z]+\*?)\}"
         r"|\\\[|\$\$"
         r"|\x00CODE(\d+)\x00"
-        r"|\\includegraphics"
+        r"|\\includegraphics|\\mlgrpage"
         r"|\\appendix\b"
     )
 
@@ -506,7 +546,7 @@ class _Parser:
             pos = m.end()
 
             if m.group(1):  # heading
-                level = {"section": 1, "subsection": 2}.get(m.group(1), 3)
+                level = {"section": 1, "subsection": 2, "subsubsection": 3}.get(m.group(1), 4)
                 title, pos = _braced_arg(source, pos)
                 self.heading(level, bool(m.group(2)), title)
             elif m.group(3):  # environment
@@ -515,11 +555,13 @@ class _Parser:
                 body = source[pos:close] if close != -1 else source[pos:]
                 pos = close + len(f"\\end{{{env}}}") if close != -1 else len(source)
                 if env in _MATH_ENVS:
+                    # equation* (and \notag) is a formula without a number
+                    numbered = not env.endswith("*") and env != "displaymath" and not re.search(r"\\(nonumber|notag)\b", body)
                     latex = re.sub(r"\\(label|nonumber|notag)(\{[^{}]*\})?", "", body).strip()
                     if env.startswith(("align", "eqnarray")) or "\\\\" in latex and env.startswith(("gather", "multline")):
                         latex = f"\\begin{{aligned}}{latex}\\end{{aligned}}"
                     if latex:
-                        self.add_block({"type": "formula", "latex": " ".join(latex.split())})
+                        self.add_block(self.formula(latex, numbered))
                 elif env == "figure" or env == "figure*":
                     self.figure(body)
                 elif env in ("itemize", "enumerate"):
@@ -540,8 +582,8 @@ class _Parser:
                 close = source.find(closer, pos)
                 latex = source[pos:close] if close != -1 else source[pos:]
                 pos = close + len(closer) if close != -1 else len(source)
-                if latex.strip():
-                    self.add_block({"type": "formula", "latex": " ".join(latex.split())})
+                if latex.strip():               # \[ … \] and $$ … $$: no number, as in LaTeX
+                    self.add_block(self.formula(latex, False))
             elif m.group(4) is not None:  # code
                 lang, code = self.code_blocks[int(m.group(4))]
                 self.add_block({"type": "code", "code": code, "language": lang})
@@ -596,6 +638,17 @@ _PREAMBLE = r"""% Згенеровано MLGR. Компілювати XeLaTeX а
 \usepackage{amsmath,amssymb}
 \usepackage{graphicx}
 \graphicspath{{images/}}
+% the explanatory data of a figure: under it, above its caption
+\newcommand{\mlgrlegend}[1]{\par{\centering #1\par}}
+% a page of a document inserted as an appendix: a page of its own, as large as the text area allows
+\newcommand{\mlgrpage}[1]{\clearpage\noindent\includegraphics[width=\textwidth,height=0.97\textheight,keepaspectratio]{#1}\clearpage}
+% a table goes on to the next page under «Продовження таблиці N» with its header repeated
+\usepackage{longtable}
+\setlength{\LTleft}{0pt}
+\setlength{\LTright}{\fill}
+\newcommand{\mlgrcont}{\hbox to 0pt{@@tablecont@@\hss}}
+\newcommand{\mlgrcaption}[1]{\hbox to 0pt{\parbox[t]{\textwidth}{@@tablecapalign@@@@table@@~\thetable{}%
+  \if\relax\detokenize{#1}\relax\else@@tablesep@@#1\fi}\hss}}
 \usepackage{listings}
 \lstset{basicstyle=\fontsize{@@codept@@}{@@codeline@@}\selectfont\ttfamily, breaklines=true, columns=fullflexible,
   keepspaces=true, showstringspaces=false, frame=none, xleftmargin=0pt}
@@ -614,6 +667,11 @@ _PREAMBLE = r"""% Згенеровано MLGR. Компілювати XeLaTeX а
 \titlespacing*{\subsection}{0pt}{0pt}{@@heading_after@@}
 \titleformat{\subsubsection}{\normalfont\bfseries@@h3shape@@}{@@subindent@@\thesubsubsection}{0.5em}{}
 \titlespacing*{\subsubsection}{0pt}{0pt}{0pt}
+% a підпункт (1.1.1.1): numbered, not in the contents
+\setcounter{secnumdepth}{4}
+\setcounter{tocdepth}{3}
+\titleformat{\paragraph}[hang]{\normalfont\bfseries@@h3shape@@}{@@subindent@@\theparagraph}{0.5em}{}
+\titlespacing*{\paragraph}{0pt}{0pt}{0pt}
 \captionsetup[table]{name=@@table@@, justification=@@tablejust@@, singlelinecheck=false, position=top@@tableindent@@}
 % Appendices: "ДОДАТОК А" with the name on the next line, always from a new page
 % (letters of ДСТУ 3008:2015: no Ґ, Є, З, І, Ї, Й, О, Ч, Ь)
@@ -711,6 +769,11 @@ def _locale_values(report) -> dict:
         "labelsep": _LABELSEP.get(layout.caption_sep, "endash"),
         "tablejust": "centering" if layout.table_caption_align == "center" else "raggedright",
         "tableindent": f", margin={{{layout.indent_cm}cm,0pt}}" if layout.table_caption_align == "indent" else "",
+        "tablecapalign": {"center": "\\centering ", "indent": "\\hspace*{%scm}" % layout.indent_cm}.get(
+            layout.table_caption_align, ""),
+        "tablesep": escape_text(layout.caption_sep),
+        "tablecont": ("\\hspace*{%scm}" % layout.indent_cm if layout.table_caption_align == "indent" else "")
+                     + escape_text(words["table_continued"]).replace("\\{0\\}", "{0}").format("\\thetable{}"),
         # no word is hyphenated: the line is stretched instead
         "hyphenation": "" if layout.hyphenation else "\n\\hyphenpenalty=10000\n\\exhyphenpenalty=10000\n\\emergencystretch=3em",
         "tocupper": upper if layout.toc_upper else "",
@@ -733,7 +796,7 @@ def _abstract_tex(report, body: str) -> str:
     counts = {
         "pages": 987654,
         "figures": len(re.findall(r"\\begin\{figure\*?\}", body)),
-        "tables": len(re.findall(r"\\begin\{table\*?\}", body)),
+        "tables": len(re.findall(r"\\begin\{(?:table\*?|longtable)\}", body)),
         "sources": len(re.findall(r"\\bibitem\b", body)),
         "appendices": len(re.findall(r"\\section\*?\s*\{", appendix[1])) if len(appendix) > 1 else 0,
     }

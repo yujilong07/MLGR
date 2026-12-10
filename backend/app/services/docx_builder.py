@@ -6,16 +6,18 @@ from docx.enum.section import WD_SECTION
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT, WD_TAB_LEADER
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
+from docx.text.paragraph import Paragraph
+from copy import deepcopy
 from datetime import datetime
 import math
 import os
 
 from app.services import locale as doc_locale
-from app.services.content import bind_units, split_inline
+from app.services.content import bind_units, extra_indents, split_inline
 from app.services.math_render import FormulaError, latex_to_omml
 from app.services.report_outline import (
-    Figure, Formula, Heading, Listing, References, Table, Text,
-    doc_style, is_where_line, iter_report_blocks, text_lines, work_counts,
+    Abbreviations, Figure, Formula, Heading, Listing, References, Table, Text,
+    doc_style, is_where_line, iter_report_blocks, table_key, text_lines, work_counts,
 )
 from app.services.course_pages import (
     abstract_counts_line, abstract_keywords, abstract_paragraphs, calendar_rows, course_words, is_thesis,
@@ -178,7 +180,7 @@ def create_base_doc(style=None):
     normal.element.get_or_add_rPr().append(lang)
 
     # Default heading styles are blue Calibri Light — make them plain black TNR
-    for level in (1, 2, 3):
+    for level in (1, 2, 3, 4):
         style = document.styles[f'Heading {level}']
         _set_font_name(style, 'Times New Roman')
         style.font.size = Pt(layout.font_pt)
@@ -581,7 +583,7 @@ def add_heading(document, text, level=1, bookmark=None, new_page=False, space_af
         run = paragraph.add_run(text)
 
     set_font(run, bold=True)
-    if level == 3 and layout.h3_italic:
+    if level >= 3 and layout.h3_italic:
         run.italic = True
 
     if bookmark:
@@ -612,10 +614,13 @@ def add_paragraph_text(document, text, where_flush=False):
     $...$ inside a line becomes an inline Word equation. where_flush: the text follows a
     formula and its «де …» line starts without the paragraph indent."""
     paragraph = None
-    for n, line in enumerate(_lines(text)):
+    lines = _lines(text)
+    for n, (line, extra) in enumerate(zip(lines, extra_indents(lines))):
         paragraph = document.add_paragraph()
         if where_flush and n == 0 and is_where_line(line):
             paragraph.paragraph_format.first_line_indent = Cm(0)
+        elif extra:            # an item of a nested list: one paragraph indent further per level
+            paragraph.paragraph_format.first_line_indent = Cm(_layout().indent_cm * (1 + extra))
         for kind, value in split_inline(line):
             if kind == "math":
                 _append_math(paragraph, value)
@@ -636,7 +641,8 @@ def add_formula(document, latex, number, spaced=True):
     fmt.tab_stops.add_tab_stop(_text_width(), WD_TAB_ALIGNMENT.RIGHT)
     set_font(p.add_run("\t"))
     _append_math(p, latex)
-    set_font(p.add_run(f"\t({number})"))
+    if number:
+        set_font(p.add_run(f"\t({number})"))
     return p
 
 
@@ -662,9 +668,13 @@ def _repeat_header(row):
     tr_pr.append(el)
 
 
-def add_table(document, number, caption, rows, header=1, spaced=False):
+TABLE_BOOKMARK_ID = 800000         # + the table's number in the document: ids of the tables' bookmarks
+
+
+def add_table(document, number, caption, rows, header=1, spaced=False, key=None, key_id=0):
     """«Таблиця 1.1 – Назва» above the table on the left (методичка), header row bold
-    and repeated on continuation pages."""
+    and repeated on continuation pages. key: the bookmark of the caption — the PDF layout
+    tells by it where the table goes on to the next page (apply_toc_pages)."""
     cap = document.add_paragraph()
     align = _layout().table_caption_align
     cap.paragraph_format.first_line_indent = Cm(_layout().indent_cm if align == "indent" else 0)
@@ -673,6 +683,8 @@ def add_table(document, number, caption, rows, header=1, spaced=False):
     if spaced:
         cap.paragraph_format.space_before = Pt(_line_pt())
     set_font(cap.add_run(_loc().caption("table", number, caption)))
+    if key:
+        _bookmark(cap, key, TABLE_BOOKMARK_ID + key_id)
 
     table = document.add_table(rows=len(rows), cols=len(rows[0]))
     table.style = document.styles['Table Grid']
@@ -686,6 +698,28 @@ def add_table(document, number, caption, rows, header=1, spaced=False):
     if spaced:  # "після таблиці — пустий рядок"
         after = document.add_paragraph()
         after.paragraph_format.line_spacing = 1.0
+    return table
+
+
+def add_abbreviations(document, rows):
+    """СКОРОЧЕННЯ ТА УМОВНІ ПОЗНАКИ: a column in alphabetical order, the abbreviation on the left and
+    what it stands for on the right — a table without borders, in the body text's font and spacing."""
+    table = document.add_table(rows=len(rows), cols=2)
+    _remove_table_borders(table)
+    table.autofit = False
+    widths = (Mm(_layout().text_width_mm * 0.3), Mm(_layout().text_width_mm * 0.7))
+    for r, (short, meaning) in enumerate(rows):
+        for c, text in enumerate((short, meaning)):
+            cell = table.cell(r, c)
+            cell.width = widths[c]
+            para = cell.paragraphs[0]
+            para.paragraph_format.first_line_indent = Cm(0)
+            para.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            for kind, value in split_inline(text):
+                if kind == "math":
+                    _append_math(para, value)
+                elif value:
+                    set_font(para.add_run(bind_units(value)))
     return table
 
 
@@ -727,7 +761,8 @@ def image_height(image_path):
     return size.get('height') or int(IMAGE_WIDTH * img.px_height / img.px_width)
 
 
-def add_image(document, image_path, image_number, caption_text, spaced=False):
+def add_image(document, image_path, image_number, caption_text, spaced=False, legend=""):
+    """The figure, its explanatory data (legend) under it, then «Рисунок N – Назва» (ДСТУ 3008:2015)."""
     img_paragraph = document.add_paragraph()
     if spaced:  # essay: blank line before the figure and after its caption
         img_paragraph.paragraph_format.space_before = Pt(_line_pt())
@@ -738,6 +773,17 @@ def add_image(document, image_path, image_number, caption_text, spaced=False):
     run = img_paragraph.add_run()
     run.add_picture(image_path, **image_size(image_path))
 
+    for line in _lines(legend):
+        p = document.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.first_line_indent = Cm(0)
+        p.paragraph_format.keep_with_next = True
+        for kind, value in split_inline(line):
+            if kind == "math":
+                _append_math(p, value)
+            elif value:
+                set_font(p.add_run(bind_units(value)))
+
     caption = document.add_paragraph()
     caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
     caption.paragraph_format.first_line_indent = Cm(0)
@@ -747,10 +793,79 @@ def add_image(document, image_path, image_number, caption_text, spaced=False):
         caption.paragraph_format.space_after = Pt(_line_pt())
     return caption
 
-def apply_toc_pages(docx_path, pages):
+def add_page_image(document, image_path):
+    """A page of a document inserted as an appendix: on a page of its own, as large as the text area
+    allows (the page number stays in its corner and goes on counting)."""
+    img = Image.from_file(image_path)
+    layout = _layout()
+    width_mm, height_mm = layout.text_width_mm, layout.text_height_mm - 8     # one line spare for Word
+    scale = min(width_mm / max(img.px_width, 1), height_mm / max(img.px_height, 1))
+    p = document.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.first_line_indent = Cm(0)
+    p.paragraph_format.line_spacing = 1.0
+    p.paragraph_format.page_break_before = True
+    p.add_run().add_picture(image_path, width=Mm(img.px_width * scale))
+    return p
+
+
+def continued_labels(report, images=None) -> list:
+    """«Продовження таблиці N» of every table of the document, in order."""
+    with doc_locale.build_scope(report):
+        loc = doc_locale.current()
+        return [loc.continued(b.number) for b in iter_report_blocks(report, images) if isinstance(b, Table)]
+
+
+def _split_tables(document, pages, labels):
+    """A table the PDF breaks across pages is split the same way: the part on the next page
+    starts a new page with «Продовження таблиці N» above it and the header rows repeated."""
+    for start in list(document.element.body.iter(qn('w:bookmarkStart'))):
+        name = start.get(qn('w:name')) or ''
+        if not (name.startswith('_TocT') and name[5:].isdigit()):
+            continue
+        n = int(name[5:])
+        cap, tbl = start.getparent(), start.getparent().getnext()
+        if tbl is None or tbl.tag != qn('w:tbl') or not 0 < n <= len(labels):
+            continue
+        rows = tbl.findall(qn('w:tr'))
+        header = [tr for tr in rows if tr.find(qn('w:trPr') + '/' + qn('w:tblHeader')) is not None]
+        breaks, last = [], None
+        for r in range(len(header), len(rows)):
+            page = pages.get(f"{name}R{r}")
+            if page is None:
+                continue
+            if last is not None and page != last:
+                breaks.append(r)
+            last = page
+        for r in reversed(breaks):
+            part = OxmlElement('w:tbl')
+            for child in tbl:
+                if child.tag in (qn('w:tblPr'), qn('w:tblGrid')):
+                    part.append(deepcopy(child))
+            for tr in header:
+                part.append(deepcopy(tr))
+            for tr in rows[r:]:
+                if tr.getparent() is tbl:
+                    part.append(tr)
+            label = OxmlElement('w:p')
+            ppr = cap.find(qn('w:pPr'))
+            if ppr is not None:
+                label.append(deepcopy(ppr))
+            paragraph = Paragraph(label, None)
+            paragraph.paragraph_format.page_break_before = True
+            paragraph.paragraph_format.space_before = Pt(0)
+            set_font(paragraph.add_run(labels[n - 1]))
+            tbl.addnext(label)
+            label.addnext(part)
+
+
+def apply_toc_pages(docx_path, pages, continued=()):
     """Replace the estimated page numbers cached in the TOC with the ones from the
-    PDF layout (pdf_builder), so Word no longer needs to update fields."""
+    PDF layout (pdf_builder), so Word no longer needs to update fields; tables are
+    split where the PDF breaks them (continued: continued_labels())."""
     document = Document(docx_path)
+    if continued:
+        _split_tables(document, pages, continued)
     for instr in document.element.body.iter(qn('w:instrText')):
         parts = (instr.text or '').split()
         if len(parts) < 2 or parts[0] != 'PAGEREF' or parts[1] not in pages:
@@ -806,9 +921,10 @@ def _build_document(report, images, student_name):
 
     # Body starts after the front pages and the TOC page(s)
     blocks = list(iter_report_blocks(report, images))
+    tables = 0
     pages = PageEstimator(start_page=front_pages + 1)
     if toc:
-        toc_lines = 2 + sum(1 for b in blocks if isinstance(b, Heading))
+        toc_lines = 2 + sum(1 for b in blocks if isinstance(b, Heading) and b.in_toc)
         pages.page += math.ceil(toc_lines * pages.line / pages.height)
     toc_headings = []
 
@@ -821,7 +937,8 @@ def _build_document(report, images, student_name):
             pages.heading()
             if block.space_after:
                 pages.add(pages.line * block.space_after)
-            toc_headings.append((block.toc_text, block.level, block.bookmark, pages.page))
+            if block.in_toc:
+                toc_headings.append((block.toc_text, block.level, block.bookmark, pages.page))
             add_heading(document, block.text, level=block.level, bookmark=block.bookmark,
                         new_page=block.new_page, space_after=block.space_after,
                         space_before=block.space_before, subtitle=block.subtitle, upper=block.upper)
@@ -832,18 +949,27 @@ def _build_document(report, images, student_name):
         elif isinstance(block, Listing):
             add_listing(document, block.code, block.number, block.title)
             pages.code(block.code)
+        elif isinstance(block, Figure) and block.full_page:
+            add_page_image(document, block.path)
+            pages.new_page()
+            pages.add(pages.height)
         elif isinstance(block, Figure):
-            add_image(document, block.path, block.number, block.caption, spaced=spaced)
-            pages.image(image_height(block.path))
+            add_image(document, block.path, block.number, block.caption, spaced=spaced, legend=block.legend)
+            pages.image(image_height(block.path) + len(_lines(block.legend)) * 12700 * pages.line)
         elif isinstance(block, Formula):
             add_formula(document, block.latex, block.number, spaced=spaced)
             pages.add((3 if spaced else 2) * pages.line, keep_together=True)
         elif isinstance(block, Table):
-            add_table(document, block.number, block.caption, block.rows, block.header, spaced=spaced)
+            tables += 1
+            add_table(document, block.number, block.caption, block.rows, block.header, spaced=spaced,
+                      key=table_key(tables), key_id=tables)
             pages.add(pages.line * (len(block.rows) + (2 if spaced else 1)))
         elif isinstance(block, References):
             add_references(document, block.items)
             pages.text("\n".join(block.items))
+        elif isinstance(block, Abbreviations):
+            add_abbreviations(document, block.rows)
+            pages.add(pages.line * len(block.rows))
 
     if toc_placeholder is not None:
         fill_table_of_contents(toc_placeholder, toc_headings)
