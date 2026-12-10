@@ -149,7 +149,8 @@ def segments(text: str) -> list[str]:
         if not line:
             flush()
             continue
-        heading = _is_heading(line)
+        # a line in capitals inside a quote that is still open («СКОРОЧЕННЯ ТА / УМОВНІ ПОЗНАКИ») goes on
+        heading = _is_heading(line) and buf.count("«") <= buf.count("»")
         if heading or _ITEM.match(line) or " | " in line:
             flush()
         buf = f"{buf} {line}" if buf else line

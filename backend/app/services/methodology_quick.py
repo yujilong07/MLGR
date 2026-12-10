@@ -22,6 +22,10 @@ def _num(text: str) -> float:
     return float(text.replace(",", "."))
 
 
+def table_context(sentence: str) -> bool:
+    return _context(sentence) == "table"
+
+
 def _context(sentence: str) -> str:
     """What a size or a spacing in the sentence is about: the text, the tables, the code, page numbers."""
     low = sentence.lower()
@@ -118,7 +122,79 @@ def _layout(sentence: str) -> dict:
     if re.search(r"(вище|перед)\s+(та|і|й)\s+(нижче|після)\s+[^.]{0,40}(рисунк|таблиц|формул)", low) \
             and re.search(r"(вільн|порожн|пуст)\w*\s*\)?\s*рядк", low):
         found["spaced_blocks"] = True
+    # «Таблиця 2.1» over the table: at the paragraph indent, or centred
+    if re.search(r"(словом|слово|надпис\w*)\s+«таблиц", low):
+        if re.search(r"з\s+абзацн\w*\s+відступ", low):
+            found["table_caption_align"] = "indent"
+        elif re.search(r"посередині|по\s+центру|симетрично", low):
+            found["table_caption_align"] = "center"
+    # the explanation under a formula begins with «де»: at the indent or not
+    if re.search(r"«де»", low):
+        if re.search(r"без\s+абзацн\w*\s+відступ", low):
+            found["formula_where_indent"] = False
+        elif re.search(r"з\s+абзацн\w*\s+відступ", low):
+            found["formula_where_indent"] = True
+    # every sheet is counted from the title page, but numbers are put from a later one
+    if re.search(r"починаючи\s+з\s+титульн", low) and \
+            re.search(r"номер\w*\s+сторін\w*[^.]{0,40}(лише|тільки)\s+з", low):
+        found["numbers_from_body"] = True
+    if re.search(r"перелік\w*\s+джерел\s+посилання", low) and re.search(r"заголов", low):     # its heading
+        found["references_title"] = "references_course"
     return found
+
+
+# what MLGR always does, by the words of a rule (names of methodology_import.AUTO / ADDED): the model
+# answers "manual" or "student" for some of them however it is asked. Only plain wordings: a rule
+# taken for one MLGR does not do would tell the student it is done.
+AUTO_RULES = [
+    ("headings_plain", r"після\s+номер\w*\s+(розділ|підрозділ|пункт)\w*[^.]{0,20}крапк\w*\s+не\s+став"),
+    ("keep_heading", r"(внизу|нижн\w*\s+частин\w*)\s+сторінки[^.]{0,80}(один|лише|тільки)\s+рядок"),
+    ("pdf_appendix", r"(копі\w+\s+документа|документ\w*,?\s+(який|що)\s+ма\w+\s+самостійне\s+значення)"),
+    ("appendix_heading", r"слово\s+«додаток[^»]*»[^.]{0,40}(посередині|по\s+центру|симетрично)|"
+                         r"(посередині|по\s+центру|симетрично)[^.]{0,40}слово\s+«додаток|"
+                         r"заголов\w*[^.]{0,40}на\s+наступному\s+рядку\s+під\s+словом\s+«додаток"),
+    ("abbreviations_columns", r"скорочен\w*[^.]{0,80}(за\s+абеткою|абетков\w*\s+порядк)|"
+                              r"абетков\w*\s+порядк\w*[^.]{0,40}скорочен"),
+    ("figure_legend", r"пояснювальн\w*\s+дан\w*[^.]{0,40}під\s+рисунком|під\s+рисунком[^.]{0,40}пояснювальн\w*\s+дан"),
+    ("figure_numbering", r"номер\w*\s+рисунка\s+склада\w*\s+з\s+номера\s+розділу"),
+    ("table_continuation", r"«продовження\s+таблиці"),
+    ("nested_lists", r"позиції\s+переліку[^.]{0,80}відступ\w*\s+відносно\s+попереднього"),
+    ("references_list", r"перелік\w*\s+джерел[^.]{0,120}після\s+[^.]{0,30}«?висновк"),
+    ("units_nbsp", r"нерозривн\w*\s+пробіл"),
+    ("appendix_numbering", r"нумерувати\s+в\s+межах\s+кожного\s+додатка|перед\s+кожним\s+номером\s+вказують\s+літеру\s+додатка"),
+    ("appendix_pages", r"додатк\w*\s+входять\s+до\s+(загальної|наскрізної)\s+нумерації"),
+    ("formula_indices", r"індекс\w*[^.]{0,80}(однаков\w*\s+розмір|менш\w*\s+за)"),
+]
+
+
+# what the text checker (services/text_check.py) finds, by the words of a rule. The model calls many
+# other rules about numbers and words "checker" too: only these are checked.
+CHECK_RULES = [
+    r"позначен\w*\s+одиниц\w*[^.]{0,120}(крапк|проміж|пробіл)|(крапк|проміж|пробіл)\w*[^.]{0,80}позначен\w*\s+одиниц",
+    r"(багатозначн|4-значн|чотиризначн)\w*[^.]{0,80}груп",
+    r"десят\w*\s+дроб\w*[^.]{0,80}ком",
+    r"математичн\w*\s+позначен\w*[^.]{0,80}(тільки|лише)\s+у\s+формулах",
+    r"перед\s+переліком\s+ставлять\s+двокрапку",
+    r"позиці\w*\s+переліку[^.]{0,40}з\s+малої\s+літери",
+    r"^(?![^.]*таблиц)[^.]*заголовк\w*[^.]{0,60}крапк\w*\s+(в|у)\s+кінці\s+не\s+став",
+    r"(рисунок|таблиц\w*)\s+(повин\w*|має|мають)\s+мати\s+(назву|заголов)",
+    r"на\s+(всі|кожн\w*)\s+(ілюстрац|рисун|таблиц|формул)\w*[^.]{0,40}посилан",
+    r"посиланн\w*[^.]{0,80}одноманітн",
+    r"у\s+відповідних\s+місцях\s+тексту\s+мають\s+бути\s+посилання|посиланн\w*\s+в\s+тексті\s+на\s+джерела",
+    r"в\s+порядку,?\s+в\s+якому\s+вони\s+вперше\s+згадуються",
+]
+
+
+def checked(sentence: str) -> bool:
+    """Whether the text checker finds what this rule asks for."""
+    low = sentence.lower()
+    return any(re.search(rule, low) for rule in CHECK_RULES)
+
+
+def auto_of(sentence: str) -> str | None:
+    """The name of what MLGR does for this rule, by its words; None if no rule says so plainly."""
+    low = sentence.lower()
+    return next((name for name, rule in AUTO_RULES if re.search(rule, low)), None)
 
 
 def settings_of(sentence: str) -> dict:
