@@ -13,7 +13,7 @@ from app.services.docx_builder import IMAGE_WIDTH, image_size
 import itertools
 import re
 
-from app.services.content import bind_units, extra_indents, split_inline
+from app.services.content import bind_units, extra_indents, formula_rows, split_inline
 from app.services.math_render import FormulaError, latex_to_svg
 from app.services.course_pages import (
     abstract_counts_line, abstract_keywords, abstract_paragraphs, calendar_rows, course_words, is_thesis,
@@ -106,6 +106,17 @@ h1.new-page { break-before: page; }
 .formula .f { grid-column: 2; }
 .formula .n { grid-column: 3; text-align: right; }
 .formula svg, p svg { display: inline-block; }
+/* a formula of several lines: its rows (aligned at &), the number at the level of the last one */
+table.formula-rows { width: 100%; border-collapse: collapse; margin: 8pt 0; break-inside: avoid; }
+.spaced table.formula-rows { margin: @@line@@pt 0; }
+table.formula-rows td { padding: 0; vertical-align: baseline; white-space: nowrap; }
+table.formula-rows tr + tr td { padding-top: 3pt; }
+table.formula-rows .fs { width: 50%; }
+table.formula-rows .fl { text-align: right; }
+table.formula-rows .fr { text-align: left; }
+table.formula-rows .fc { text-align: center; }
+table.formula-rows .n { text-align: right; }
+table.formula-rows svg { display: inline-block; }
 .latex-src { font-family: "Cambria Math", "Liberation Serif", serif; font-style: italic; }
 .refs p { text-indent: @@indent@@cm; }
 table.abbr { width: 100%; border-collapse: collapse; }
@@ -164,18 +175,37 @@ def _uploads_only_fetcher(root):
 _svg_ids = itertools.count()
 
 
-def _math_svg(latex, inline):
+def _math_svg(latex, inline, baseline=False):
     """Inline <svg>: WeasyPrint draws SVG but not MathML. Symbol ids are made unique per
-    formula, otherwise every glyph id would clash with the same glyph in other formulas."""
+    formula, otherwise every glyph id would clash with the same glyph in other formulas.
+    baseline: a display formula set on the text baseline (a row of a multi-line formula)."""
     try:
         svg, _w, _h, depth = latex_to_svg(latex, inline=inline)
     except FormulaError:
         return f'<span class="latex-src">{escape(latex)}</span>'
     prefix = f"m{next(_svg_ids)}_"
     svg = re.sub(r'(id="|href="#)', lambda m: m.group(1) + prefix, svg)
-    if inline:
+    if inline or baseline:
         svg = svg.replace("<svg ", f'<svg style="vertical-align: -{depth:.2f}px" ', 1)
     return svg
+
+
+def _formula_html(latex, number):
+    """A display formula, its number "(2.1)" at the right margin; in a formula of several lines
+    the number stands at the level of the last line."""
+    number = f"({number})" if number else ""
+    rows = formula_rows(latex)
+    if not rows:
+        return (f'<div class="formula"><span class="f">{_math_svg(latex, inline=False)}</span>'
+                f'<span class="n">{number}</span></div>')
+    cell = lambda part, cls: f'<td class="{cls}">{_math_svg(part, inline=False, baseline=True) if part else ""}</td>'
+    out = []
+    for k, row in enumerate(rows):
+        # aligned: «{}=» keeps the space before a relation that opens the right part, as in LaTeX
+        parts = cell(row[0], "fl") + cell(row[1] and "{}" + row[1], "fr") if len(row) == 2 else cell(row[0], "fc")
+        out.append(f'<tr><td class="fs"></td>{parts}<td class="fs n">{number if k == len(rows) - 1 else ""}</td></tr>')
+    return f'<table class="formula-rows">{"".join(out)}</table>'
+
 
 
 def _inline_html(line):
@@ -361,8 +391,7 @@ def _build_html(report, images, pages=0):
                 f'{legend}<p>{escape(loc.caption("figure", block.number, block.caption))}</p></div>'
             )
         elif isinstance(block, Formula):
-            body.append(f'<div class="formula"><span class="f">{_math_svg(block.latex, inline=False)}</span>'
-                        f'<span class="n">{f"({block.number})" if block.number else ""}</span></div>')
+            body.append(_formula_html(block.latex, block.number))
         elif isinstance(block, Table):
             tables += 1
             body.append(_table_html(block, table_key(tables)))

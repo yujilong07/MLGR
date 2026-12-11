@@ -113,7 +113,7 @@ AUTO = {
     "table_numbering": ("tables numbered, a single one too", "Таблиці нумеруються; єдина таблиця — теж."),
     "table_header_repeat": ("table header repeats on each page", "Шапка таблиці повторюється на кожній сторінці."),
     "table_spacing": ("single spacing in tables", "У таблицях інтервал 1,0."),
-    "formula_layout": ("formula centred, (number) at right margin", "Формула посередині рядка, номер у круглих дужках біля правого поля."),
+    "formula_layout": ("formula centred, (number) at right margin", "Формула посередині рядка, номер у круглих дужках біля правого поля; у формулі з кількох рядків — на рівні останнього."),
     "formula_numbering": ("formulas 1.1, in appendix A.1", "Формули нумеруються в межах розділу (1.1), у додатку — з його літерою (А.1)."),
     "formula_indices": ("uniform smaller indices/powers", "Індекси й степені у формулах однакові й менші за символ."),
     "listing_caption": ("code listings captioned, numbered", "Лістинги коду підписуються й нумеруються."),
