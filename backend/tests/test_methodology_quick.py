@@ -125,3 +125,17 @@ def test_auto_of_one_sentence():
         assert name in AUTO or name in ADDED
     assert quick.auto_of("Висновки мають бути стислими.") is None
     assert quick.auto_of("Заголовок таблиці повинен бути стислим.") is None
+
+
+def test_rules_of_a_real_reading_2026_12_11():
+    from app.services.methodology_quick import auto_of, checked
+    assert auto_of("Шрифт друку має бути чітким, стрічка – чорного кольору, середньої жирності.") == "black_text"
+    assert auto_of("Щільність тексту має бути однаковою.") == "black_text"
+    assert auto_of("Слово «Таблиця» пишуть маленькими літерами (крім першої літери).") == "table_caption"
+    assert auto_of("Заголовок таблиці виконують маленькими літерами (крім першої літери) та розташовують "
+                   "над таблицею праворуч від надпису.") == "table_caption"
+    assert auto_of("Формули розміщують безпосередньо після тексту, в якому вони згадуються, посередині рядка.") == "formula_layout"
+    assert auto_of("Номер формули чи рівняння друкують на їх рівні праворуч у крайньому положенні в круглих дужках.") == "formula_layout"
+    # the PDF centres the number on a multi-line formula: not done, so not claimed
+    assert auto_of("У багаторядкових формулах або рівняннях їхній номер проставляють на рівні останнього рядка.") is None
+    assert checked("Нумерують лише ті формули, на які є посилання в тексті.")

@@ -136,7 +136,9 @@ def test_library_profile_lists_every_instruction():
     data = LIBRARY["nure-econ-2022"]["data"]
     ids = [i.id for i in data.source.instructions]
     assert len(ids) == len(set(ids)) and len(ids) > 100
-    assert {i.status for i in data.source.instructions} <= {"applied", "check", "student", "info"}   # none planned
+    assert {i.status for i in data.source.instructions} <= {"applied", "check", "student", "manual", "info"}   # none planned
+    # the one thing MLGR does not do: the number of a multi-line formula at its last line
+    assert [i.id for i in data.source.instructions if i.status == "manual"] == ["10.4"]
     assert all(i.how or i.status in ("applied", "info") for i in data.source.instructions)
     assert ProfileData.model_validate(data.model_dump(mode="json")) == data
 

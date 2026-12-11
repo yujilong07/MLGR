@@ -546,6 +546,23 @@ def _named(data: dict, raw: dict, name: str, n: str, set_by: dict) -> tuple[str,
     return "manual", "Модель не визначила, як MLGR це виконує — перевірте й зробіть самі, якщо потрібно."
 
 
+_HEADING_LINE = re.compile(r"^\s*(\d+(\.\d+)*\.?\s+)?[^a-zа-яіїєґ]{3,120}$")
+
+
+def looks_like_heading(text: str) -> bool:
+    """«2 НУМЕРАЦІЯ СТОРІНОК», «ВСТУП»: a line in capitals, no instruction of its own."""
+    return bool(_HEADING_LINE.match(text)) and bool(re.search(r"[A-ZА-ЯІЇЄҐ]{3}", text))
+
+
+def _text_of(sentences: list[str], raw: dict) -> str:
+    return " ".join(sentences[k - 1] for k in raw["s"])
+
+
+def _unknown_value(value) -> bool:
+    """"?", "", null: the model did not know the value, so it gave none."""
+    return value is None or str(value).strip().lower() in ("", "?", "none", "null", "unknown", "n/a")
+
+
 def assemble(sentences: list[str], parts: list[dict]) -> tuple[dict, str]:
     """(ProfileData as JSON, title) from the model's answers about every sentence."""
     language = next((p["language"] for p in parts if p.get("language")), "uk")
@@ -566,20 +583,47 @@ def assemble(sentences: list[str], parts: list[dict]) -> tuple[dict, str]:
     shared = Counter(tuple(i["s"]) for i in items if i.get("type") not in ("heading", "none"))
     # what the rules of the quick reading find: a setting the model did not give is applied all the same
     from app.services.methodology_quick import auto_of, checked, settings_of, table_context
-    named_by_model = {name for i in items if i.get("type") == "setting" and isinstance(i.get("set"), dict)
-                      for name in i["set"]}
+
+    def net_of(raw) -> dict:
+        found = {}
+        for k in raw["s"]:
+            found.update(settings_of(sentences[k - 1]))
+        return found
+
+    # The rules are exact where the model is not (it read "spacing as in the text" as "no blank
+    # line after a heading"): a value the rules find anywhere overrules the model's other value
+    # a value the rules find on the model's own sentence backs it: then a contradiction between two
+    # sentences of the methodology is shown, not decided
+    nets = {tuple(raw["s"]): net_of(raw) for raw in items
+            if raw.get("type") not in ("heading", "none") and not looks_like_heading(_text_of(sentences, raw))}
+    net_values = {}
+    for found in nets.values():
+        for name, value in found.items():
+            net_values.setdefault(name, value)
+
+    def agrees(name, given, key) -> bool:
+        if name not in net_values or name not in SETTINGS or name in nets.get(key, {}):
+            return True
+        kind = SETTINGS[name][3]
+        try:
+            return _coerce(given, kind) == _coerce(net_values[name], kind)
+        except (TypeError, ValueError, IndexError):
+            return False
+
     netted, named_net = set(), set()
     for raw in items:
         kind_of = str(raw.get("type") or "").strip()
         if kind_of in ("heading", "none"):
             continue
+        if looks_like_heading(_text_of(sentences, raw)):
+            continue     # «2 НУМЕРАЦІЯ СТОРІНОК»: a heading of the methodology, whatever the model said
         n = str(len(instructions) + 1)
         covered_by_instructions.update(raw["s"])
         section = next((h for at, h in reversed(headings) if at <= raw["s"][0]), "")
         text = " ".join(sentences[k - 1] for k in raw["s"])           # the methodology's own words
         rule = str(raw.get("text") or "").strip()                      # one of several rules in them
         status = STATUS_FROM_TYPE.get(kind_of, "manual")
-        how = ""
+        how, own = "", set()
         if kind_of in NAMED:
             status, how = _named(data, raw, _name(raw), n, set_by)
         elif kind_of == "student":
@@ -588,11 +632,14 @@ def assemble(sentences: list[str], parts: list[dict]) -> tuple[dict, str]:
             how = str(raw.get("note") or "").strip() or "MLGR цього не робить — зробіть у Word."
         elif kind_of == "setting":
             values = raw.get("set") if isinstance(raw.get("set"), dict) else {}
+            values = {k: v for k, v in values.items() if not _unknown_value(v)}
             in_tables = "line_spacing" in values and table_context(text)     # the spacing in tables, not of the text
             if in_tables:
                 values = {k: v for k, v in values.items() if k != "line_spacing"}
             if "reference_format" in values and re.search(r"посиланн\w*\s+(в|у)\s+тексті", text.lower()):
                 values = {k: v for k, v in values.items() if k != "reference_format"}   # citations, not the list
+            values = {k: v for k, v in values.items() if agrees(k, v, tuple(raw["s"]))}
+            own = set(values)
             other = [name for name in values if name not in SETTINGS]
             if in_tables and not values:
                 status, how = _named(data, raw, "table_spacing", n, set_by)
@@ -609,12 +656,11 @@ def assemble(sentences: list[str], parts: list[dict]) -> tuple[dict, str]:
         elif kind_of != "info":
             status, how = "manual", "Не вдалося визначити, як це виконати — перевірте самі."
         found = {}
-        if tuple(raw["s"]) not in netted and (kind_of != "info" or RULE_WORDS.search(text)):
-            for k in raw["s"]:
-                found.update(settings_of(sentences[k - 1]))
-            # one given by another instruction stays as it was: the rules only add what is missing
-            found = {name: v for name, v in found.items()
-                     if name not in named_by_model and not any(key[0] == name for key in set_by)}
+        if tuple(raw["s"]) not in netted:
+            # a value already set the same way counts too: this instruction is done all the same
+            # (but what this instruction already names is not named twice)
+            found = {name: v for name, v in net_of(raw).items()
+                     if name not in own and f"{SETTINGS[name][2]} —" not in how}
         if found:
             netted.add(tuple(raw["s"]))
             done, done_how = _apply_settings(data, {"set": found}, n, set_by)
@@ -660,6 +706,11 @@ def skipped_sentences(sentences: list[str], parts: list[dict]) -> list[dict]:
         for k in part.get("missing", []):           # no answer, and it does not read like a rule
             if not RULE_LIKE.search(sentences[k - 1]):
                 kinds.setdefault(k, set()).add("none")
+    for part in parts:                               # as assemble() takes them: headings, not rules
+        for item in part.get("items", []):
+            if looks_like_heading(_text_of(sentences, item)):
+                for k in item["s"]:
+                    kinds[k] = {"heading"}
     return [{"n": k, "text": sentences[k - 1], "heading": "heading" in kinds[k], "aside": kinds[k] == {"aside"}}
             for k in range(1, len(sentences) + 1) if kinds.get(k) and kinds[k] <= {"heading", "none", "aside"}]
 
