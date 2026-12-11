@@ -89,7 +89,7 @@ def _indent(sentence: str) -> dict:
 def _layout(sentence: str) -> dict:
     low = sentence.lower()
     found = {}
-    if re.search(r"номер\w* сторін|сторінк\w*[^.]{0,30}нумер", low):
+    if re.search(r"номер\w* сторін|сторінк\w*[^.]{0,30}(нумер|номер)", low):
         if re.search(r"прав\w*\s+верхн\w*\s+кут|верхн\w*\s+прав\w*\s+кут", low):
             found["page_number"] = "top-right"
         elif re.search(r"(внизу|нижн\w*)[^.]{0,40}(посередин|по центру|центр)|(посередин|по центру)[^.]{0,40}(внизу|нижн)",
@@ -140,6 +140,25 @@ def _layout(sentence: str) -> dict:
         found["numbers_from_body"] = True
     if re.search(r"перелік\w*\s+джерел\s+посилання", low) and re.search(r"заголов", low):     # its heading
         found["references_title"] = "references_course"
+    # the title page and the task have no number, the next pages have (the РЕФЕРАТ of a thesis on)
+    if re.search(r"титульн\w*\s+аркуш\w*\s+(та|і|й)\s+(аркуш\w*\s+)?завданн\w*[^.]{0,100}"
+                 r"(номер\w*\s+не\s+(ставлять|проставляють)|не\s+ставлять\s+номер|без\s+номер)", low):
+        found.update(numbers_from_body=True, numbers_start="abstract")
+    # «усі структурні елементи до «Змісту» … включають до загальної нумерації»: ЗМІСТ is numbered
+    if re.search(r"до\s+«?змісту»?[^.]{0,160}(включають|входять)\s+до\s+загальн\w*\s+нумерац", low):
+        found.update(numbers_from_body=True, numbers_start="contents")
+    # «слово «Додаток» … малими літерами з першої великої» (ДСТУ 3008:2015) or in capitals
+    if re.search(r"слово\s+«додаток", low):
+        if re.search(r"мал\w*\s+літер", low):
+            found["appendix_upper"] = False
+        elif re.search(r"велик\w*\s+літер", low) or "«ДОДАТОК" in sentence:
+            found["appendix_upper"] = True
+    # «ключові слова … за абеткою», or «… перед текстом реферату … за абеткою» (the key words of the sentence before)
+    if re.search(r"(ключов\w*\s+сл[іо]\w*|перед\s+текстом\s+реферат\w*)[^.]{0,250}"
+                 r"(за\s+абеткою|в\s+алфавітн\w*\s+порядк|абетков\w*\s+порядк)", low):
+        found["keywords_sorted"] = True
+    if re.search(r"(реферат|анотаці)\w*[^.]{0,120}(українською|державною)\s+(та|і|й)\s+англійською", low):
+        found["abstract_english"] = True
     return found
 
 

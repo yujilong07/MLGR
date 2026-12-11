@@ -106,6 +106,8 @@ class Layout:
     toc_upper: bool = True       # ЗМІСТ repeats the capitals of section headings
     formula_where_indent: bool = True   # «де …» under a formula at the paragraph indent
     hyphenation: bool = True     # LaTeX may hyphenate words
+    appendix_upper: bool = True  # «ДОДАТОК А» when headings are in capitals; else «Додаток А»
+    keywords_sorted: bool = False  # the abstract's key words in alphabetical order
 
     @property
     def text_width_mm(self) -> float:
@@ -131,7 +133,8 @@ def layout_of(profile: "format_profiles.ProfileData") -> Layout:
     return Layout(spec.font_pt, spec.line_spacing, tuple(_mm(m) for m in spec.margins_mm), spec.indent_cm,
                   spec.justify, spec.h1_upper, spec.h1_align, spec.sub_indent, spec.h3_italic, spec.caption_sep,
                   spec.table_caption_align, spec.page_number, spec.code_pt, spec.table_pt, spec.hint_pt,
-                  spec.reference_format, spec.toc_upper, spec.formula_where_indent, spec.hyphenation)
+                  spec.reference_format, spec.toc_upper, spec.formula_where_indent, spec.hyphenation,
+                  spec.appendix_upper, spec.keywords_sorted)
 
 
 LAYOUTS = {name: layout_of(profile) for name, profile in format_profiles.PRESETS.items()}
@@ -143,9 +146,19 @@ class DocLocale:
     standard: str                  # the profile's family when the report has a profile of its own
     custom: Optional["format_profiles.ProfileData"] = field(default=None, compare=False, hash=False)
 
-    @property
+    @cached_property
     def text(self) -> dict:
-        return TEXT[self.language]
+        """The words of the language; a profile may name the abbreviations list and the reference list its own
+        way (ProfileData.titles) — the reference list then has that name for every kind of work."""
+        own = self.custom.titles.get(self.language) if self.custom else None
+        if not own:
+            return TEXT[self.language]
+        words = dict(TEXT[self.language])
+        if own.get("abbreviations"):
+            words["abbreviations"] = own["abbreviations"]
+        if own.get("references"):
+            words["references"] = words["references_course"] = own["references"]
+        return words
 
     @property
     def profile(self) -> "format_profiles.ProfileData":
@@ -220,6 +233,7 @@ def public_locales() -> dict:
             "sub_indent": l.sub_indent, "h3_italic": l.h3_italic, "caption_sep": l.caption_sep,
             "table_caption_align": l.table_caption_align, "page_number": l.page_number,
             "code_pt": l.code_pt, "table_pt": l.table_pt, "reference_format": l.reference_format,
+            "appendix_upper": l.appendix_upper, "keywords_sorted": l.keywords_sorted,
         } for name, l in LAYOUTS.items()},
         # the built-in profiles, whole (layout + the rules of each kind of work)
         "presets": format_profiles.public_presets(),

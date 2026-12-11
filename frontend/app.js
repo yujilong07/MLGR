@@ -270,12 +270,17 @@ function docLocale(doc = {}) {
   const own = doc.format_profile?.layout ? doc.format_profile : null;
   const std = own?.family || (STANDARDS.includes(doc.standard) ? doc.standard : DEFAULT_STANDARD[lang]);
   const P = own || L?.presets?.[std] || null;
-  const T = L?.text?.[lang] || DOC_UK;
+  const titles = P?.titles?.[lang] || {};   // the profile's own names of the abbreviations and reference lists
+  const T = { ...(L?.text?.[lang] || DOC_UK),
+    ...(titles.abbreviations ? { abbreviations: titles.abbreviations } : {}),
+    ...(titles.references ? { references: titles.references, references_course: titles.references } : {}) };
   const Y = P?.layout || L?.layouts?.[std] || DSTU_LAYOUT;
   const rules = kind => P?.kinds?.[kind] || (kind === 'thesis' && P?.kinds?.course) || P?.kinds?.lab || {};
   return {
     lang, std, T, Y, rules, ua: lang === 'uk' && std === 'dstu',
     up: text => (Y.h1_upper ? String(text).toUpperCase() : String(text)),
+    // «ДОДАТОК А», or «Додаток А» (LayoutSpec.appendix_upper, ДСТУ 3008:2015)
+    appUp: text => (Y.h1_upper && Y.appendix_upper !== false ? String(text).toUpperCase() : String(text)),
     cap: (kind, n, title) => `${T[kind]} ${n}${title ? Y.caption_sep + title : ''}`,
     ref: (n, text) => Y.reference_format.replace('{n}', n).replace('{text}', text),
     // attributes of an A4 sheet: the profile's numbers as CSS variables, its switches as classes
@@ -292,6 +297,7 @@ function docLocale(doc = {}) {
         Y.h3_italic && 'h3-italic', Y.table_caption_align === 'center' && 'tcap-center',
         Y.table_caption_align === 'indent' && 'tcap-indent', !Y.justify && 'text-left',
         Y.formula_where_indent === false && 'where-flush', r.tight_headings && 'tight',
+        Y.appendix_upper === false && 'app-plain',
         r.spaced_blocks && 'spaced'].filter(Boolean).join(' ');
       return { style, cls };
     },
@@ -1527,6 +1533,13 @@ const FMT_FIELDS = [
   ['layout.toc_upper', 'Зміст повторює великі літери заголовків', 'bool'],
   ['layout.formula_where_indent', 'Рядок «де …» під формулою з абзацного відступу', 'bool'],
   ['layout.hyphenation', 'Переноси слів (LaTeX)', 'bool'],
+  ['layout.appendix_upper', 'Слово «ДОДАТОК» великими літерами (інакше «Додаток А»)', 'bool'],
+  ['layout.keywords_sorted', 'Ключові слова реферату за абеткою', 'bool'],
+];
+// the profile's own names of structural elements, for documents in the report's language (ProfileData.titles)
+const FMT_TITLE_FIELDS = [
+  ['abbreviations', 'Своя назва переліку скорочень'],
+  ['references', 'Своя назва переліку джерел'],
 ];
 const FMT_KIND_FIELDS = [
   ['local_numbering', 'Рисунки й таблиці нумеруються в межах розділу (2.1)', 'bool'],
@@ -1537,6 +1550,8 @@ const FMT_KIND_FIELDS = [
   ['tight_headings', 'Без порожніх рядків між двома заголовками поспіль', 'bool'],
   ['spaced_blocks', 'Порожній рядок до і після рисунків, формул, таблиць', 'bool'],
   ['numbers_from_body', 'Номери сторінок лише після змісту', 'bool'],
+  ['numbers_start', 'Якщо так — перша сторінка з номером', 'sel', [['body', 'після змісту'], ['contents', 'зміст'], ['abstract', 'реферат (кваліфікаційна)']]],
+  ['abstract_english', 'Кваліфікаційна: реферат і англійською (ABSTRACT)', 'bool'],
   ['always_references', 'Перелік джерел обов’язковий', 'bool'],
   ['right_margin_mm', 'Своє праве поле, мм', 'opt', [5, 60, 0.5]],
   ['page_number_pt', 'Свій кегль номера сторінки, pt', 'opt', [8, 20, 1]],
@@ -1765,6 +1780,11 @@ async function openFormatEditor(opts = {}) {
   const before = { id: reportProfileId, format: reportFormat, standard: reportStandard };
   let kind = KIND_TEXT[reportKind] ? reportKind : 'lab';
   if (!draft.kinds.thesis && draft.kinds.course) draft.kinds.thesis = { ...draft.kinds.course };
+  // own titles for documents in this language; the standard's words as the hint
+  const titleLang = DEFAULT_STANDARD[reportLanguage] ? reportLanguage : 'uk';
+  draft.titles = draft.titles || {};
+  draft.titles[titleLang] = draft.titles[titleLang] || {};
+  const stdWords = presets && DOC_TPL?.locales?.text?.[titleLang] || {};
 
   const input = (path, label, type, opt, value) => {
     const id = `fmt-${path.replace(/\./g, '-')}`;
@@ -1773,6 +1793,9 @@ async function openFormatEditor(opts = {}) {
     }
     const control = type === 'sel'
       ? `<select id="${id}" data-path="${path}">${opt.map(([v, t]) => `<option value="${esc(v)}" ${v === (value ?? '') ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`
+      : type === 'text'
+      // the words of the document's language (the standard's ones as the hint): not the interface's
+      ? `<input id="${id}" type="text" data-path="${path}" maxlength="200" value="${esc(value ?? '')}" placeholder="${esc(opt || '')}" translate="no">`
       : `<input id="${id}" type="number" data-path="${path}" data-type="${type}" min="${opt[0]}" max="${opt[1]}" step="${opt[2]}" value="${value ?? ''}" ${type === 'opt' ? 'placeholder="як для сторінки"' : ''}>`;
     return `<div class="form-group"><label for="${id}">${label}</label>${control}</div>`;
   };
@@ -1812,6 +1835,9 @@ async function openFormatEditor(opts = {}) {
         ${sourceBlock(draft.source, opts.importId ? `/profiles/imports/${opts.importId}/skipped`
           : opts.quickOf ? `/profiles/imports/${opts.quickOf}/quick/skipped` : editing ? `/profiles/${editing.id}/skipped` : '')}
         ${fields(FMT_FIELDS)}
+        <p class="fmt-group">Назви елементів</p>
+        <div class="fmt-grid">${FMT_TITLE_FIELDS.map(([k, label]) => input(`titles.${titleLang}.${k}`, label, 'text',
+          k === 'references' ? `${stdWords.references || ''} / ${stdWords.references_course || ''}` : stdWords[k], draft.titles[titleLang][k])).join('')}</div>
         <p class="fmt-group">Правила для типу роботи</p>
         <div class="seg" id="fmt-kind">${Object.keys(KIND_TEXT).map(k => `<button type="button" data-k="${k}" class="${k === kind ? 'on' : ''}">${esc(KIND_TEXT[k].heading)}</button>`).join('')}</div>
         <div id="fmt-kind-fields">${kindBlock()}</div>
@@ -1844,6 +1870,7 @@ async function openFormatEditor(opts = {}) {
     let value;
     if (el.type === 'checkbox') value = el.checked;
     else if (el.type === 'number') value = el.value === '' ? (el.dataset.type === 'opt' ? null : undefined) : Number(el.value);
+    else if (el.type === 'text') value = el.value;      // an own title; empty: the standard's
     else value = el.value === '' ? null : el.value;    // a select's "as usual"
     if (value === undefined) return;
     pathSet(draft, el.dataset.path, value);
@@ -2839,7 +2866,7 @@ let courseMeta = {};
 const COURSE_FIELDS = ['doc_code', 'specialty', 'year_of_study', 'semester', 'student_full_dative',
                        'deadline', 'issue_date', 'input_data', 'contents', 'graphics', 'abbreviations',
                        // a thesis
-                       'program', 'head', 'norm_control', 'keywords', 'abstract'];
+                       'program', 'head', 'norm_control', 'keywords', 'abstract', 'keywords_en', 'abstract_en'];
 const DEFAULT_CALENDAR = [
   'Отримання завдання, вибір і узгодження теми', 'Аналіз предметної області та джерел',
   'Основна частина: розробка, розрахунки, дослідження', 'Оформлення пояснювальної записки', 'Захист на комісії',
@@ -4038,8 +4065,32 @@ const pluralSk = (n, one, few, many) => n === 1 ? one : n >= 2 && n <= 4 ? few :
 const pluralUk = (n, one, few, many) => n % 10 === 1 && n % 100 !== 11 ? one
   : (n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? few : many);
 
-/* РЕФЕРАТ of a thesis: the counts line (the pages are known in the PDF), key words, text */
-function abstractSheetHtml(doc, images, loc, editAttr, textBlock) {
+// the key words of an abstract, in capitals; in alphabetical order when the profile says so
+// (backend course_pages.abstract_keywords: Ukrainian letters in their own order, before Latin ones)
+function keywordsLine(text, sorted, lang) {
+  const words = String(text || '').split(/\s+/).join(' ').trim();
+  if (!words || !sorted) return words.toUpperCase();
+  const key = w => [...w.toLocaleLowerCase()].flatMap(ch => {
+    const uk = lang === 'uk' ? UK_ALPHABET.indexOf(ch) : -1;
+    if (uk >= 0) return [[0, uk, 0]];
+    if (!/[\p{L}\p{N}]/u.test(ch)) return [];
+    const base = ch.normalize('NFD')[0];
+    return [[/[\x00-\x7f]/.test(base) ? 1 : 2, base.codePointAt(0), ch.codePointAt(0)]];
+  });
+  const cmp = (a, b) => {
+    for (let i = 0; i < Math.min(a.length, b.length); i++) {
+      for (let j = 0; j < 3; j++) if (a[i][j] !== b[i][j]) return a[i][j] - b[i][j];
+    }
+    return a.length - b.length;
+  };
+  return words.split(/[,;]/).map(w => w.trim().replace(/\.+$/, '').trim()).filter(Boolean)
+    .map(w => [key(w), w]).sort((a, b) => cmp(a[0], b[0])).map(([, w]) => w).join(', ').toUpperCase();
+}
+
+/* РЕФЕРАТ of a thesis: the counts line (the pages are known in the PDF), key words, text.
+   en: its ABSTRACT in English (the profile asks for it, or the student wrote one) */
+function abstractSheetHtml(doc, images, docLoc, editAttr, textBlock, en = false) {
+  const loc = en ? { ...docLoc, lang: 'en', T: DOC_TPL?.locales?.text?.en || { abstract: 'Abstract' } } : docLoc;
   const { T, up } = loc;
   const sections = doc.sections || [];
   const items = list => list.flatMap(s => [s, ...items(s.subsections || [])]);
@@ -4064,12 +4115,13 @@ function abstractSheetHtml(doc, images, loc, editAttr, textBlock) {
        sources && `${sources} reference${sources === 1 ? '' : 's'}`, appendices && `${appendices} appendi${appendices === 1 ? 'x' : 'ces'}`];
   const head = { uk: 'Кваліфікаційна робота', it: 'Tesi', sk: 'Záverečná práca' }[loc.lang] || 'Thesis';
   const meta = doc.meta || {};
+  const sfx = en ? '_en' : '';
   return `
-      <section class="dv-sheet dv-abstract" id="dv-abstract">
+      <section class="dv-sheet dv-abstract" id="dv-abstract${sfx}" ${en ? 'lang="en"' : ''}>
         <p class="c b">${esc(up(T.abstract || 'Реферат'))}</p>
         <p>${head}: ${parts.filter(Boolean).join(', ').replace(/\.$/, '')}.</p>
-        <p class="dv-keywords" ${editAttr('meta|keywords', 'Ключові слова через кому')}>${esc(String(meta.keywords || '').toUpperCase())}</p>
-        ${textBlock('meta|abstract', 'Об’єкт, мета, методи дослідження, отримані результати', meta.abstract)}
+        <p class="dv-keywords" ${editAttr(`meta|keywords${sfx}`, en ? 'Ключові слова англійською через кому' : 'Ключові слова через кому')}>${esc(keywordsLine(meta[`keywords${sfx}`], docLoc.Y.keywords_sorted, loc.lang))}</p>
+        ${textBlock(`meta|abstract${sfx}`, en ? 'Реферат англійською: object, aim, methods, results' : 'Об’єкт, мета, методи дослідження, отримані результати', meta[`abstract${sfx}`])}
       </section>`;
 }
 
@@ -4107,7 +4159,7 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
     const title = item.title.trim() || (depth === 1 ? (isApp ? '' : `${T.section} ${label}`)
       : `${depth === 2 ? T.subsection : depth === 3 ? T.item : (T.subitem || T.item)} ${label}`);
     const no = k => ctx.local ? `${ctx.sec}.${++ctx.c[k]}` : String(++global[k]);
-    if (depth < 4) toc.push([isApp ? `${tocUp(T.appendix)} ${label} ${item.title.trim()}` : `${label} ${depth === 1 ? tocUp(title) : title}`, depth, path, label, isApp]);
+    if (depth < 4) toc.push([isApp ? `${loc.Y.toc_upper === false ? T.appendix : loc.appUp(T.appendix)} ${label} ${item.title.trim()}` : `${label} ${depth === 1 ? tocUp(title) : title}`, depth, path, label, isApp]);
     // a heading with nothing under it before the next heading (report_outline.py: no blank lines between them)
     const bare = !item.blocks.some(b => b.type !== 'text' || (b.text || '').trim()) && !imagesIn(images, path).length
       && depth < MAX_DEPTH && (item.subsections || []).length > 0;
@@ -4222,6 +4274,9 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
   return titlePage
     + (course && meta.task_sheet && loc.ua ? taskSheetsHtml(doc) : '')
     + (thesis ? abstractSheetHtml(doc, images, loc, editAttr, textBlock) : '')
+    // the ABSTRACT in English (backend course_pages.english_abstract)
+    + (thesis && loc.lang !== 'en' && (rules.abstract_english || String(meta.abstract_en || meta.keywords_en || '').trim())
+      ? abstractSheetHtml(doc, images, loc, editAttr, textBlock, true) : '')
     + (meta.no_toc ? '' : `
       <section class="dv-sheet dv-toc ${sheet.cls}" style="${sheet.style}" lang="${loc.lang}">
         <p class="dv-toc-title">${esc(up(T.contents))}</p>
@@ -4527,8 +4582,8 @@ async function openPreview(id, title, opts = {}) {
       if (!item) return;
       const depth = span.dataset.tocPath.split('.').length;
       const num = span.dataset.num;
-      const { T, up } = docLocale(doc);
-      span.textContent = span.dataset.app ? `${up(T.appendix)} ${num} ${item.title.trim()}`
+      const { T, up, appUp } = docLocale(doc);
+      span.textContent = span.dataset.app ? `${appUp(T.appendix)} ${num} ${item.title.trim()}`
         : `${num} ${depth === 1 ? up(item.title.trim() || `${T.section} ${num}`) : (item.title.trim() || num)}`;
     });
     pages.querySelectorAll('[data-cap-of]').forEach(p => {
@@ -4552,6 +4607,7 @@ async function openPreview(id, title, opts = {}) {
       + item('Титульна сторінка', '.dv-title')
       + (pages.querySelector('#dv-task') ? item('Завдання', '#dv-task') + item('Календарний план', '#dv-plan') : '')
       + (pages.querySelector('#dv-abstract') ? item('Реферат (анотація)', '#dv-abstract') : '')
+      + (pages.querySelector('#dv-abstract_en') ? item('Реферат англійською (Abstract)', '#dv-abstract_en') : '')
       + item(doc.kind === 'lab' ? 'Мета роботи' : 'Вступ', '.dv-body')
       + sectionItems(false)
       + item('Висновки', '#dv-conclusion')

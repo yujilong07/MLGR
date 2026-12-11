@@ -938,5 +938,22 @@ window.MLGR_DICT = [
   ["Надіслати лист ще раз", "Send the e-mail again", "Invia di nuovo l’e-mail", "Poslať e-mail znova"],
   ["Лист надіслано на {0}. Якщо його немає за кілька хвилин, перевірте папку «Спам».", "The e-mail has been sent to {0}. If it is not there in a few minutes, check your spam folder.", "L’e-mail è stata inviata a {0}. Se tra qualche minuto non c’è, controlla la cartella spam.", "E-mail bol odoslaný na {0}. Ak tam o pár minút nie je, pozrite sa do priečinka so spamom."],
   ["Лист щойно надіслано — зачекайте хвилину", "An e-mail was just sent — wait a minute", "Un’e-mail è appena stata inviata: attendi un minuto", "E-mail bol práve odoslaný: počkajte minútu"],
-  ["Сесія завершилась — увійдіть знову", "Your session has ended: please log in again", "La sessione è scaduta: accedi di nuovo", "Relácia sa skončila: prihláste sa znova"]
+  ["Сесія завершилась — увійдіть знову", "Your session has ended: please log in again", "La sessione è scaduta: accedi di nuovo", "Relácia sa skončila: prihláste sa znova"],
+  ["Ключові слова англійською через кому", "Key words in English, separated by commas", "Parole chiave in inglese, separate da virgole", "Kľúčové slová v angličtine oddelené čiarkami"],
+  ["Реферат англійською: object, aim, methods, results", "The abstract in English: object, aim, methods, results", "Il riassunto in inglese: object, aim, methods, results", "Abstrakt v angličtine: object, aim, methods, results"],
+  ["Реферат англійською (Abstract)", "Abstract in English", "Abstract in inglese", "Abstrakt v angličtine"],
+  ["Назви елементів", "Names of the parts", "Nomi delle parti", "Názvy častí"],
+  ["Ключові слова англійською", "Key words in English", "Parole chiave in inglese", "Kľúčové slová v angličtine"],
+  ["— якщо методичка вимагає реферат і англійською", "— if the guidelines ask for an abstract in English as well", "— se le linee guida chiedono anche un abstract in inglese", "— ak metodika žiada abstrakt aj v angličtine"],
+  ["Реферат англійською (ABSTRACT)", "Abstract in English (ABSTRACT)", "Abstract in inglese (ABSTRACT)", "Abstrakt v angličtine (ABSTRACT)"],
+  ["— стане окремою сторінкою після реферату", "— becomes a separate page after the abstract", "— diventa una pagina a parte dopo l’abstract", "— bude samostatnou stranou za abstraktom"],
+  ["Своя назва переліку скорочень", "Own title of the list of abbreviations", "Titolo proprio dell’elenco delle abbreviazioni", "Vlastný názov zoznamu skratiek"],
+  ["Своя назва переліку джерел", "Own title of the reference list", "Titolo proprio della bibliografia", "Vlastný názov zoznamu literatúry"],
+  ["Слово «ДОДАТОК» великими літерами (інакше «Додаток А»)", "The word for “Appendix” in capitals (otherwise “Appendix A”)", "La parola “Appendice” in maiuscolo (altrimenti “Appendice A”)", "Slovo „PRÍLOHA“ veľkými písmenami (inak „Príloha A“)"],
+  ["Ключові слова реферату за абеткою", "Key words of the abstract in alphabetical order", "Parole chiave dell’abstract in ordine alfabetico", "Kľúčové slová abstraktu v abecednom poradí"],
+  ["Якщо так — перша сторінка з номером", "If so, the first page that shows its number", "Se sì, la prima pagina con il numero", "Ak áno, prvá strana s číslom"],
+  ["після змісту", "after the contents", "dopo l’indice", "za obsahom"],
+  ["зміст", "the contents", "l’indice", "obsah"],
+  ["реферат (кваліфікаційна)", "the abstract (thesis)", "l’abstract (tesi)", "abstrakt (záverečná práca)"],
+  ["Кваліфікаційна: реферат і англійською (ABSTRACT)", "Thesis: the abstract in English as well (ABSTRACT)", "Tesi: l’abstract anche in inglese (ABSTRACT)", "Záverečná práca: abstrakt aj v angličtine (ABSTRACT)"]
 ];

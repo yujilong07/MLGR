@@ -20,9 +20,9 @@ from app.services.report_outline import (
     doc_style, is_where_line, iter_report_blocks, table_key, text_lines, work_counts,
 )
 from app.services.course_pages import (
-    abstract_counts_line, abstract_keywords, abstract_paragraphs, calendar_rows, course_words, is_thesis,
-    report_meta_value, supervisors, task_fields, task_heading_lines, task_sheet_as_one_page, wants_task_sheet,
-    wants_toc,
+    abstract_counts_line, abstract_keywords, abstract_paragraphs, calendar_rows, course_words, english_abstract,
+    is_thesis, numbers_start, report_meta_value, supervisors, task_fields, task_heading_lines,
+    task_sheet_as_one_page, wants_task_sheet, wants_toc,
 )
 from app.services.templates import resolve_title_page
 
@@ -439,33 +439,37 @@ def _bookmark(paragraph, name, bm_id):
     paragraph._p.append(end)
 
 
-def add_abstract(document, report, counts, pages_estimate):
+def add_abstract(document, report, counts, pages_estimate, english=False, page_break=True):
     """РЕФЕРАТ of a thesis: the counts line (its pages a PAGEREF to the end of the document, so Word
-    and the PDF layout give the real number), the key words, the text."""
-    title = _loc().text["abstract"]
+    and the PDF layout give the real number), the key words, the text. english: its ABSTRACT in English."""
+    title = doc_locale.TEXT["en"]["abstract"] if english else _loc().text["abstract"]
     _centered(document, title.upper() if _layout().h1_upper else title, bold=True)
     _centered(document, "")
-    line = abstract_counts_line(report, {**counts, "pages": _PAGES_MARK})
+    line = abstract_counts_line(report, {**counts, "pages": _PAGES_MARK}, "en" if english else "")
     before, _, after = line.partition(_PAGES_MARK)
     p = document.add_paragraph()
     set_font(p.add_run(before))
     _add_field(p, f'PAGEREF {END_BOOKMARK} \\h', str(pages_estimate))
     set_font(p.add_run(after))
-    keywords = abstract_keywords(report)
+    keywords = abstract_keywords(report, english)
     if keywords:
         set_font(document.add_paragraph().add_run(keywords))
-    for text in abstract_paragraphs(report):
+    for text in abstract_paragraphs(report, english):
         add_paragraph_text(document, text)
-    document.add_page_break()
+    if page_break:
+        document.add_page_break()
 
 
 def count_task_sheet_as_one_page(document):
     """The calendar plan is the back of the task sheet: numbering goes on from it as from page 3
     (title 1, the task sheet 2). A section that restarts at 3 begins after the plan."""
     _drop_trailing_page_break(document)
-    section = document.add_section(WD_SECTION.NEW_PAGE)
+    _restart_numbering(document.add_section(WD_SECTION.NEW_PAGE), 3)
+
+
+def _restart_numbering(section, start):
     number_type = OxmlElement('w:pgNumType')
-    number_type.set(qn('w:start'), '3')
+    number_type.set(qn('w:start'), str(start))
     successors = {qn(t) for t in ('w:cols', 'w:formProt', 'w:vAlign', 'w:noEndnote', 'w:titlePg',
                                     'w:textDirection', 'w:bidi', 'w:rtlGutter', 'w:docGrid',
                                     'w:printerSettings', 'w:sectPrChange')}
@@ -493,10 +497,12 @@ def _drop_trailing_page_break(document):
         last.getparent().remove(last)
 
 
-def start_numbered_section(document, size=None):
+def start_numbered_section(document, size=None, restart=None):
     """Essay / course work: the title page (task, calendar plan) and ЗМІСТ are counted
-    but not numbered — numbers start with the first page after ЗМІСТ. A new section
-    without the page number field before it does that."""
+    but not numbered — numbers start with the first page after ЗМІСТ (or with ЗМІСТ or the
+    РЕФЕРАТ, course_pages.numbers_start). A new section without the page number field before
+    it does that. restart: the number of its first page (the back of the task sheet is not
+    counted), else the count goes on."""
     first = document.sections[0]
     for p in first.header.paragraphs + first.footer.paragraphs:
         for r in list(p._p):
@@ -504,8 +510,10 @@ def start_numbered_section(document, size=None):
                 p._p.remove(r)
     first.different_first_page_header_footer = False
     body = document.add_section(WD_SECTION.NEW_PAGE)
-    for restart in body._sectPr.findall(qn('w:pgNumType')):    # copied from a section before: go on
-        body._sectPr.remove(restart)
+    for copied in body._sectPr.findall(qn('w:pgNumType')):     # copied from a section before: go on
+        body._sectPr.remove(copied)
+    if restart:
+        _restart_numbering(body, restart)
     body.header.is_linked_to_previous = False
     body.footer.is_linked_to_previous = False
     body.different_first_page_header_footer = False
@@ -947,26 +955,41 @@ def _build_document(report, images, student_name):
     document = create_base_doc(style)
     add_title_page(document, report, student_name)
     front_pages = 1
+    # the first page with a number, when the front pages carry none: after ЗМІСТ, ЗМІСТ or the РЕФЕРАТ
+    start = numbers_start(report) if style.numbers_from_body else None
+    one_page_task = False
     if wants_task_sheet(report):
         add_task_sheet(document, report)
         add_calendar_plan(document, report)
         if task_sheet_as_one_page(report):
-            count_task_sheet_as_one_page(document)
+            one_page_task = True
+            if start != "abstract":         # else the numbered section below restarts at 3 itself
+                count_task_sheet_as_one_page(document)
             front_pages += 1
         else:
             front_pages += 2
     abstract = None
     if is_thesis(report):
+        if start == "abstract":
+            _drop_trailing_page_break(document)
+            start_numbered_section(document, style.page_number_pt, restart=3 if one_page_task else None)
         abstract = document.paragraphs[-1] if document.paragraphs else None
-        front_pages += 1
+        front_pages += 2 if english_abstract(report) else 1
     toc = wants_toc(report)
     toc_placeholder = None
-    if toc and style.numbers_from_body:
+    if toc and start == "body":
         toc_placeholder = add_table_of_contents(document, page_break=False)
         start_numbered_section(document, style.page_number_pt)
+    elif toc and start == "contents":
+        # the РЕФЕРАТ (put in later, before this break) ends without a page break of its own; without it
+        # the page break before the section break would leave a blank page (with it, it is the РЕФЕРАТ's place)
+        if abstract is None:
+            _drop_trailing_page_break(document)
+        start_numbered_section(document, style.page_number_pt)
+        toc_placeholder = add_table_of_contents(document)
     elif toc:
         toc_placeholder = add_table_of_contents(document)
-    elif style.numbers_from_body:
+    elif start == "body":
         # the section break starts the new page itself: the page break before it would leave one blank
         _drop_trailing_page_break(document)
         start_numbered_section(document, style.page_number_pt)
@@ -1027,15 +1050,20 @@ def _build_document(report, images, student_name):
         fill_table_of_contents(toc_placeholder, toc_headings)
     if is_thesis(report):
         _bookmark(document.paragraphs[-1], END_BOOKMARK, 999999)
-        _insert_abstract(document, report, images, abstract, pages.page)
+        _insert_abstract(document, report, images, abstract, pages.page, last_break=start != "contents")
     return document
 
 
-def _insert_abstract(document, report, images, after, pages_estimate):
-    """The РЕФЕРАТ goes before ЗМІСТ, but counts what follows it: built at the end, then moved."""
+def _insert_abstract(document, report, images, after, pages_estimate, last_break=True):
+    """The РЕФЕРАТ (and its ABSTRACT in English) goes before ЗМІСТ, but counts what follows it: built at the
+    end, then moved. last_break: a page break after it (not when a section break follows it)."""
     body = document.element.body
     first_new = len(body) - (1 if body[-1].tag == qn('w:sectPr') else 0)
-    add_abstract(document, report, work_counts(report, images), pages_estimate)
+    counts = work_counts(report, images)
+    english = english_abstract(report)
+    add_abstract(document, report, counts, pages_estimate, page_break=last_break or english)
+    if english:
+        add_abstract(document, report, counts, pages_estimate, english=True, page_break=last_break)
     added = [el for el in list(body)[first_new:] if el.tag != qn('w:sectPr')]
     anchor = after._p if after is not None else None
     for el in added:

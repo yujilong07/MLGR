@@ -40,6 +40,8 @@ class LayoutSpec(BaseModel):
     toc_upper: bool = True                                    # ЗМІСТ repeats the capitals of section headings
     formula_where_indent: bool = True                         # «де …» under a formula at the paragraph indent
     hyphenation: bool = True                                  # words may be hyphenated (LaTeX; Word and PDF never do)
+    appendix_upper: bool = True                               # «ДОДАТОК А» (with h1_upper); else «Додаток А» (ДСТУ 3008:2015)
+    keywords_sorted: bool = False                             # key words of the abstract in alphabetical order
 
     @field_validator("margins_mm")
     @classmethod
@@ -65,6 +67,13 @@ class KindRules(BaseModel):
     page_number_pt: Optional[int] = Field(default=None, ge=8, le=20)       # overrides the font size
     tight_headings: bool = False   # no blank lines between two headings that follow each other
     references_title: Optional[Literal["references", "references_course"]] = None   # else the kind's own
+    # with numbers_from_body: the first front page that does carry a number (the abstract, the contents)
+    numbers_start: Literal["body", "contents", "abstract"] = "body"
+    abstract_english: bool = False  # a thesis not in English: an ABSTRACT in English after its own abstract
+
+
+# the titles of structural elements a methodology names its own way: language -> element -> title
+TITLE_KEYS = ("abbreviations", "references")
 
 
 Status = Literal["applied", "check", "planned", "student", "manual", "info"]
@@ -176,6 +185,22 @@ class ProfileData(BaseModel):
     layout: LayoutSpec
     kinds: dict[Literal["lab", "essay", "course", "thesis"], KindRules]
     source: Optional[Source] = None
+    # «Перелік умовних позначень, символів, одиниць, скорочень і термінів» instead of the standard's words
+    titles: dict[Literal["uk", "en", "it", "sk"], dict[Literal["abbreviations", "references"], str]] = Field(
+        default_factory=dict)
+
+    @field_validator("titles")
+    @classmethod
+    def _titles(cls, value):
+        """Empty titles are the standard's own; a title is one line of at most 200 characters."""
+        out = {}
+        for language, titles in value.items():
+            kept = {k: " ".join(t.split()) for k, t in titles.items() if t and t.strip()}
+            if any(len(t) > 200 for t in kept.values()):
+                raise ValueError("Назва елемента — до 200 символів")
+            if kept:
+                out[language] = kept
+        return out
 
     @field_validator("kinds", mode="before")
     @classmethod

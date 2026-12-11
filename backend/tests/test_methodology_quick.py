@@ -87,6 +87,26 @@ def _docx(text: str) -> bytes:
     return buf.getvalue()
 
 
+
+def test_settings_of_the_other_departments():
+    """Sentences of the МТЕ, МЕЕПП and КМІТ methodologies (profile_library_nure), word for word."""
+    of = quick.settings_of
+    assert of("Титульний аркуш та аркуш завдання включають до загальної нумерації ПЗ, але номер не ставлять, на "
+              "наступних сторінках номер проставляють без крапки в правому верхньому куті.") == {
+        "numbers_from_body": True, "numbers_start": "abstract", "page_number": "top-right"}
+    assert of("Усі структурні елементи до «Змісту» (титульний аркуш, завдання на кваліфікаційну роботу, реферат) "
+              "включають до загальної нумерації сторінок пояснювальної записки.") == {
+        "numbers_from_body": True, "numbers_start": "contents"}
+    assert of("Посередині рядка над заголовком малими літерами з першої великої має бути надруковано слово «Додаток» "
+              "і велика літера, що позначає додаток.") == {"appendix_upper": False}
+    assert of("Посередині рядка — слово «ДОДАТОК» і літера.")["appendix_upper"] is True
+    assert of("Рекомендовано додавати їх перед текстом реферату великими літерами в рядок з прямим порядком слів у "
+              "називному відмінку однини, розташованих за абеткою мови звіту та розділених комами.") == {
+        "keywords_sorted": True}
+    assert of("Реферат подається українською та англійською мовами.") == {"abstract_english": True}
+    # every one of them is a setting an uploaded methodology can give
+    assert {"numbers_start", "appendix_upper", "keywords_sorted", "abstract_english"} <= set(mi.SETTINGS)
+
 def test_quick_result_while_the_model_reads(client, auth_headers, monkeypatch):
     monkeypatch.setattr(mi, "dispatch", lambda import_id: None)          # the model never gets to it
     created = client.post("/profiles/imports", headers=auth_headers,

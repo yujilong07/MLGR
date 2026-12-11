@@ -21,7 +21,8 @@ from app.services.content import (
 from app.services import locale as doc_locale
 from app.services.report_outline import doc_style, is_essay, is_where_line, section_conclusions, text_lines
 from app.services.course_pages import (
-    abstract_counts_line, abstract_keywords, abstract_paragraphs, is_thesis, wants_toc,
+    abstract_counts_line, abstract_keywords, abstract_paragraphs, english_abstract, is_thesis, numbers_start,
+    wants_toc,
 )
 from app.services.templates import resolve_title_page
 
@@ -807,7 +808,7 @@ def _locale_values(report) -> dict:
         "subindent": "\\hspace{%scm}" % layout.indent_cm if layout.sub_indent else "",
         "h3shape": "\\itshape" if layout.h3_italic else "",
         "letters": "\\ifcase#1" + "".join(f"\\or {ch}" for ch in letters) + "\\fi",
-        "appendix": words["appendix"].upper() if layout.h1_upper else words["appendix"],
+        "appendix": words["appendix"].upper() if layout.h1_upper and layout.appendix_upper else words["appendix"],
         "pagenumber": "\\fancyfoot[C]{\\thepage}" if layout.page_number == "bottom-center" else "\\fancyhead[R]{\\thepage}",
         "contents": words["contents"].upper() if layout.h1_upper else words["contents"],
         "references": references,
@@ -815,8 +816,9 @@ def _locale_values(report) -> dict:
     }
 
 
-def _abstract_tex(report, body: str) -> str:
-    """РЕФЕРАТ of a thesis, counted from the LaTeX itself; the pages are \\pageref to the end."""
+def _abstract_tex(report, body: str, english: bool = False, numbered: bool = False) -> str:
+    """РЕФЕРАТ of a thesis, counted from the LaTeX itself; the pages are \\pageref to the end.
+    english: its ABSTRACT in English; numbered: the page carries its number (course_pages.numbers_start)."""
     appendix = body.split("\\appendix", 1)
     counts = {
         "pages": 987654,
@@ -825,12 +827,14 @@ def _abstract_tex(report, body: str) -> str:
         "sources": len(re.findall(r"\\bibitem\b", body)),
         "appendices": len(re.findall(r"\\section\*?\s*\{", appendix[1])) if len(appendix) > 1 else 0,
     }
-    line = escape_text(abstract_counts_line(report, counts)).replace("987654", "\\pageref{mlgr-end}")
-    title = doc_locale.of_report(report).text["abstract"]
-    keywords = abstract_keywords(report)
-    return ("\\thispagestyle{empty}\n\\begin{center}\\textbf{" + escape_text(title.upper()) + "}\\end{center}\n\n"
+    line = escape_text(abstract_counts_line(report, counts, "en" if english else "")).replace(
+        "987654", "\\pageref{mlgr-end}")
+    title = doc_locale.TEXT["en"]["abstract"] if english else doc_locale.of_report(report).text["abstract"]
+    keywords = abstract_keywords(report, english)
+    return (("" if numbered else "\\thispagestyle{empty}\n")
+            + "\\begin{center}\\textbf{" + escape_text(title.upper()) + "}\\end{center}\n\n"
             + line + "\n\n" + (escape_text(keywords) + "\n\n" if keywords else "")
-            + "\n\n".join(inline_to_latex(p) for p in abstract_paragraphs(report)) + "\n\\clearpage\n")
+            + "\n\n".join(inline_to_latex(p) for p in abstract_paragraphs(report, english)) + "\n\\clearpage\n")
 
 
 def build_tex_document(report, body: str) -> str:
@@ -850,12 +854,15 @@ def build_tex_document(report, body: str) -> str:
     }.items():
         preamble = preamble.replace(f"@@{key}@@", value)
     title = _title_page_tex(report)
+    start = numbers_start(report)
     return (
         preamble + "\n\\begin{document}\n" + title
         # the title page counts as page 1 (titlepage resets the counter)
         + "\\setcounter{page}{2}\n"
-        + (_abstract_tex(report, body) if is_thesis(report) else "")
-        + ("\\thispagestyle{empty}\n\\tableofcontents\n\\clearpage\n\n" if wants_toc(report) else "\n")
+        + (_abstract_tex(report, body, numbered=start == "abstract") if is_thesis(report) else "")
+        + (_abstract_tex(report, body, english=True, numbered=start == "abstract") if english_abstract(report) else "")
+        + (("" if start in ("abstract", "contents") else "\\thispagestyle{empty}\n")
+           + "\\tableofcontents\n\\clearpage\n\n" if wants_toc(report) else "\n")
         + body + ("\n\\label{mlgr-end}" if is_thesis(report) else "") + "\n\\end{document}\n"
     )
 

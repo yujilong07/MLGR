@@ -311,6 +311,7 @@ def _iter_blocks(report, images=None):
         # an appendix always starts on a new page, whatever the kind of work
         h = heading(f"{words['appendix']} {letter}", subtitle=title, at=str(idx))
         h.new_page = True
+        h.upper = h.upper and style.locale.layout.appendix_upper     # «Додаток А» (ДСТУ 3008:2015)
         yield h
         yield from walk(section, str(idx), letter, 1, True, letter)
 

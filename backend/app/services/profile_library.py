@@ -310,13 +310,18 @@ _NURE_BACHELOR_LAYOUT = LayoutSpec(
     font_pt=14, line_spacing=1.5, margins_mm=(20, 10, 20, 30), indent_cm=1.25, justify=True, h1_upper=True,
     h1_align="center", sub_indent=True, h3_italic=False, caption_sep=" – ", table_caption_align="left",
     page_number="top-right", code_pt=12, table_pt=12, hint_pt=10, reference_format="{n}. {text}",
-    formula_where_indent=False, hyphenation=False)
-_NURE_BACHELOR_KIND = dict(_NURE_KIND)
+    formula_where_indent=False, hyphenation=False, appendix_upper=False, keywords_sorted=True)
+# title page and task sheet without numbers, from the РЕФЕРАТ on with them
+_NURE_BACHELOR_KIND = dict(_NURE_KIND, numbers_start="abstract")
 del _NURE_BACHELOR_KIND["references_title"]
+_ABBREVIATIONS = "Перелік умовних позначень, символів, одиниць, скорочень і термінів"
 # the master's methodologies of системотехніка (КМІТ): margins from 20/10/20/25, interval 1,3 (33–35 lines),
 # «not less than two font heights» around every heading — one blank line, also between two headings
-_NURE_MASTER_LAYOUT = _NURE_BACHELOR_LAYOUT.model_copy(update={"line_spacing": 1.3, "margins_mm": (20, 10, 20, 25)})
-_NURE_MASTER_KIND = dict(_NURE_KIND, h1_space_after=1, sub_space_before=1, sub_space_after=1, tight_headings=False)
+_NURE_MASTER_LAYOUT = _NURE_BACHELOR_LAYOUT.model_copy(update={"line_spacing": 1.3, "margins_mm": (20, 10, 20, 25),
+                                                               "keywords_sorted": False})
+# the РЕФЕРАТ in Ukrainian and English; numbers from ЗМІСТ on
+_NURE_MASTER_KIND = dict(_NURE_KIND, h1_space_after=1, sub_space_before=1, sub_space_after=1, tight_headings=False,
+                         numbers_start="contents", abstract_english=True)
 _KMIT_PAGE = "https://nure.ua/department/kafedra-komputernogo-modeluvannya-ta-intelektualnyh-tekhnologiy"
 
 LIBRARY: dict[str, dict] = {
@@ -342,7 +347,9 @@ LIBRARY: dict[str, dict] = {
         "name": "ХНУРЕ · 152 Метрологія та інформаційно-вимірювальна техніка, бакалавр (2020)",
         "data": ProfileData(
             family="dstu", layout=_NURE_BACHELOR_LAYOUT,
-            kinds={k: KindRules(**_NURE_BACHELOR_KIND, references_title="references") for k in KINDS},
+            kinds={k: KindRules(**_NURE_BACHELOR_KIND, references_title="references", abstract_english=True)
+                   for k in KINDS},
+            titles={"uk": {"abbreviations": _ABBREVIATIONS}},
             source=Source(
                 title="Методичні вказівки до підготовки атестаційної роботи бакалавра для студентів усіх форм "
                       "навчання спеціальності 152 Метрологія та інформаційно-вимірювальна техніка, освітня програма "
@@ -357,6 +364,7 @@ LIBRARY: dict[str, dict] = {
         "data": ProfileData(
             family="dstu", layout=_NURE_BACHELOR_LAYOUT,
             kinds={k: KindRules(**_NURE_BACHELOR_KIND, references_title="references_course") for k in KINDS},
+            titles={"uk": {"abbreviations": _ABBREVIATIONS}},
             source=Source(
                 title="Методичні вказівки до підготовки атестаційної роботи бакалавра для студентів усіх форм "
                       "навчання спеціальностей 171 Електроніка та 153 Мікро- та наносистемна техніка. Кафедра "
@@ -372,6 +380,7 @@ LIBRARY: dict[str, dict] = {
         "data": ProfileData(
             family="dstu", layout=_NURE_MASTER_LAYOUT,
             kinds={k: KindRules(**_NURE_MASTER_KIND) for k in KINDS},
+            titles={"uk": {"abbreviations": _ABBREVIATIONS, "references": "Перелік джерел посилань"}},
             source=Source(
                 title="Методичні вказівки до організації виконання та захисту кваліфікаційної роботи на здобуття "
                       "другого (магістерського) рівня вищої освіти спеціальності 122 Комп’ютерні науки, "
@@ -387,6 +396,7 @@ LIBRARY: dict[str, dict] = {
         "data": ProfileData(
             family="dstu", layout=_NURE_MASTER_LAYOUT,
             kinds={k: KindRules(**_NURE_MASTER_KIND) for k in KINDS},
+            titles={"uk": {"abbreviations": _ABBREVIATIONS, "references": "Перелік джерел посилань"}},
             source=Source(
                 title="Методичні вказівки до організації виконання та захисту атестаційної роботи на здобуття "
                       "другого (магістерського) рівня вищої освіти спеціальності 122 Комп’ютерні науки, освітня "

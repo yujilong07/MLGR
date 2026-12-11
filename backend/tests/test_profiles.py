@@ -160,10 +160,12 @@ def test_department_profiles_list_every_instruction():
         assert data.source.url.startswith("http"), key
         assert ProfileData.model_validate(data.model_dump(mode="json")) == data
         manual = {i.id: i for i in items if i.status == "manual"}
-        # the known gaps are told honestly: the abstract in two languages, «Додаток А», the abbreviations title
-        assert any("Додаток" in i.text for i in manual.values()), key
-        assert any("Перелік умовних позначень" in i.text for i in manual.values()), key
-        assert all("Word" in i.how for i in manual.values()), key
+        # what MLGR does not do yet is told honestly, with the way round in Word
+        assert manual and all("Word" in i.how for i in manual.values()), key
+        # done since: «Додаток А», the titles of the elements, the key words, the ABSTRACT, page numbers
+        done = [i for i in items if i.status == "applied"]
+        assert any("Додаток" in i.text for i in done) and any("Перелік умовних позначень" in i.text for i in done)
+        assert any("номер" in i.text and "крапки" in i.text for i in done), key
     texts = lambda key: " ".join(i.text for i in LIBRARY[key]["data"].source.instructions)
     assert "англійською" in texts("nure-mte-bachelor-2020") and "ГЮІК" in texts("nure-meepp-bachelor-2019")
     assert "ГЮИК" in texts("nure-itp-master-2018") and "ГЮИК" not in texts("nure-sp-master-2021")
@@ -193,7 +195,7 @@ def test_department_profiles_in_word(tmp_path, monkeypatch):
     assert abs(paras["1 ТЕОРЕТИЧНІ АСПЕКТИ"].paragraph_format.space_after - line) < Pt(0.1)
     assert abs(paras["1.1 Поняття"].paragraph_format.space_after - line) < Pt(0.1)
     assert not paras["Таблиця 1.1 – Показники"].paragraph_format.first_line_indent
-    assert "ПЕРЕЛІК ДЖЕРЕЛ ПОСИЛАННЯ" in paras
+    assert "ПЕРЕЛІК ДЖЕРЕЛ ПОСИЛАНЬ" in paras
 
 
 def test_department_profiles_in_pdf_and_latex():
