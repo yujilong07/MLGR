@@ -32,11 +32,11 @@ from app.database import engine
 from app.models.report import MethodologyImport
 from app.services import ai_service
 from app.services.methodology_text import RULE_WORDS, group, segments, set_aside
-from app.services.profiles import KINDS, PRESETS, ProfileData
+from app.services.profiles import ADDED_HOW, CHECKER_HOW, KINDS, PRESETS, ProfileData
 
 logger = structlog.get_logger().bind(service="methodology")
 
-PROMPT_VERSION = "8"
+PROMPT_VERSION = "10"
 QUEUED, RUNNING, DONE, ERROR = "queued", "running", "done", "error"
 READING, CHECKING, WAITING = "reading", "checking", "waiting"
 STALE = timedelta(minutes=12)            # a part never takes that long: the job's process is gone
@@ -71,10 +71,12 @@ SETTINGS = {
     "page_number": ("layout.page_number", "page number top-right|bottom-center", "номер сторінки", "str"),
     "code_pt": ("layout.code_pt", "code size pt", "кегль коду", "int"),
     "table_pt": ("layout.table_pt", "table text size pt", "кегль у таблицях", "int"),
-    "reference_format": ("layout.reference_format", "reference list \"{n}. {text}\"|\"[{n}] {text}\"", "нумерація джерел", "str"),
+    "reference_format": ("layout.reference_format", "entries of the reference list \"{n}. {text}\"|\"[{n}] {text}\" (not citations in the text)", "нумерація джерел", "str"),
     "toc_upper": ("layout.toc_upper", "contents repeat heading capitals", "зміст великими літерами", "bool"),
     "formula_where_indent": ("layout.formula_where_indent", "\"where\" line under a formula at the indent", "рядок «де …» з абзацного відступу", "bool"),
     "hyphenation": ("layout.hyphenation", "hyphenation allowed", "переноси слів", "bool"),
+    "appendix_upper": ("layout.appendix_upper", "word ДОДАТОК in capitals (false: «Додаток А»)", "слово «Додаток» великими літерами", "bool"),
+    "keywords_sorted": ("layout.keywords_sorted", "abstract key words in alphabetical order", "ключові слова за абеткою", "bool"),
     "local_numbering": ("kind.local_numbering", "figures/tables numbered within section", "нумерація в межах розділу", "bool"),
     "new_page_sections": ("kind.new_page_sections", "sections start on a new page", "розділи з нової сторінки", "bool"),
     "h1_space_after": ("kind.h1_space_after", "blank lines after section heading 0-4", "порожніх рядків після заголовка розділу", "int"),
@@ -84,6 +86,8 @@ SETTINGS = {
     "spaced_blocks": ("kind.spaced_blocks", "blank line around figures/formulas/tables", "порожній рядок довкола рисунків, формул, таблиць", "bool"),
     "numbers_from_body": ("kind.numbers_from_body", "title, task, contents counted, no page number", "титулка й зміст без номерів сторінок", "bool"),
     "always_references": ("kind.always_references", "reference list required", "перелік джерел обов’язковий", "bool"),
+    "numbers_start": ("kind.numbers_start", "with numbers_from_body, first page with a number body|contents|abstract", "перша сторінка з номером", "str"),
+    "abstract_english": ("kind.abstract_english", "abstract also in English", "реферат і англійською", "bool"),
     "references_title": ("kind.references_title", "reference heading references|references_course (Перелік джерел посилання)", "заголовок переліку джерел", "str"),
     "page_number_pt": ("kind.page_number_pt", "page number size pt", "кегль номера сторінки", "int"),
 }
@@ -113,7 +117,7 @@ AUTO = {
     "table_numbering": ("tables numbered, a single one too", "Таблиці нумеруються; єдина таблиця — теж."),
     "table_header_repeat": ("table header repeats on each page", "Шапка таблиці повторюється на кожній сторінці."),
     "table_spacing": ("single spacing in tables", "У таблицях інтервал 1,0."),
-    "formula_layout": ("formula centred, (number) at right margin", "Формула посередині рядка, номер у круглих дужках біля правого поля."),
+    "formula_layout": ("formula centred, (number) at right margin", "Формула посередині рядка, номер у круглих дужках біля правого поля; у формулі з кількох рядків — на рівні останнього."),
     "formula_numbering": ("formulas 1.1, in appendix A.1", "Формули нумеруються в межах розділу (1.1), у додатку — з його літерою (А.1)."),
     "formula_indices": ("uniform smaller indices/powers", "Індекси й степені у формулах однакові й менші за символ."),
     "listing_caption": ("code listings captioned, numbered", "Лістинги коду підписуються й нумеруються."),
@@ -127,19 +131,27 @@ AUTO = {
                "Кваліфікаційна робота: РЕФЕРАТ з підрахунком сторінок, таблиць, рисунків, джерел і додатків, ключові слова великими літерами; аркуш завдання рахується як одна сторінка; «Висновки до розділу» в кінці розділів і в змісті."),
 }
 
-# what MLGR will do: name -> (for the model, for the student)
-PLANNED = {
-    "checker": ("text checker: units, numbers, decimal comma, signs, references to figures/tables/sources and their order", "Буде в перевірці тексту (наступний етап): MLGR знайде такі місця й попередить."),
-    "heading_level4": ("4th heading level", "Четвертий рівень нумерації (1.1.1.1) буде додано."),
-    "figure_legend": ("explanatory data under a figure", "Окреме поле для пояснювальних даних рисунка буде додано."),
-    "table_continuation": ("\"Continuation of table N\"", "Напис «Продовження таблиці …» буде додано; поки його можна вписати у Word."),
-    "formula_unnumbered": ("formula without number", "Можливість не нумерувати окрему формулу буде додано."),
-    "nested_lists": ("nested lists", "Вкладені переліки з власними відступами буде додано."),
-    "abbreviations_columns": ("abbreviations sorted, two columns", "Сортування скорочень за абеткою і два стовпці буде додано."),
-    "pdf_appendix": ("PDF inserted as appendix", "Вставлення готового документа (PDF) як додатка буде додано."),
+# what MLGR checks in the student's text (services/text_check.py): name -> (for the model, for the student)
+CHECKED = {
+    "checker": ("text checker: units, numbers, decimal comma, signs, references to figures/tables/sources and their order", CHECKER_HOW),
 }
 
-STATUS_FROM_TYPE = {"setting": "applied", "auto": "applied", "planned": "planned", "student": "student",
+# what MLGR does since PROMPT_VERSION 9 (listed under AUTO for the model): name -> (for the model, for the student)
+ADDED = {
+    "heading_level4": ("4th heading level 1.1.1.1", ADDED_HOW["heading_level4"]),
+    "figure_legend": ("explanatory data under a figure, above its caption", ADDED_HOW["figure_legend"]),
+    "table_continuation": ("table split across pages: header repeated, \"Continuation of table N\" above", ADDED_HOW["table_continuation"]),
+    "formula_unnumbered": ("a formula may be left without a number", ADDED_HOW["formula_unnumbered"]),
+    "nested_lists": ("nested lists, each level indented further", ADDED_HOW["nested_lists"]),
+    "abbreviations_columns": ("abbreviations sorted alphabetically (Ukrainian first), two columns", ADDED_HOW["abbreviations_columns"]),
+    "pdf_appendix": ("a stand-alone document (PDF) as an appendix: its copy after the APPENDIX sheet, pages numbered on", ADDED_HOW["pdf_appendix"]),
+    "units_nbsp": ("no-break space between a number and its unit", ADDED_HOW["units_nbsp"]),
+}
+
+# what MLGR will do: name -> (for the model, for the student)
+PLANNED = {}
+
+STATUS_FROM_TYPE = {"setting": "applied", "auto": "applied", "checker": "check", "check": "check", "planned": "planned", "student": "student",
                     "manual": "manual", "info": "info"}
 UNANSWERED = "Модель не розібрала це речення — прочитайте його в методичці й виконайте, якщо це вимога."
 UNREAD = "Прочитано без моделі: схоже на вимогу — перевірте й виконайте самі."
@@ -149,7 +161,8 @@ UNREAD = "Прочитано без моделі: схоже на вимогу �
 
 def _catalogue() -> str:
     line = lambda table, at: "; ".join(f"{name}: {entry[at]}" for name, entry in table.items())
-    return f"SETTINGS: {line(SETTINGS, 1)}\nAUTO: {line(AUTO, 0)}\nPLANNED: {line(PLANNED, 0)}"
+    planned = f"\nPLANNED: {line(PLANNED, 0)}" if PLANNED else ""
+    return f"SETTINGS: {line(SETTINGS, 1)}\nAUTO: {line({**AUTO, **ADDED}, 0)}\nCHECKER: {line(CHECKED, 0)}" + planned
 
 
 _SYSTEM = """Classify the numbered sentences [n] of a university methodology (rules for formatting students' works) for MLGR, an app that lays works out.
@@ -159,10 +172,10 @@ heading: a heading of the methodology.
 none: no instruction (title page, contents, page numbers, sample entries or texts, an example of a rule stated elsewhere). Consecutive none sentences: ONE item, range ["a-b"].
 An instruction (requirement, recommendation, permission, prohibition; also about content, printing, signatures; also a rule shown only by an example) gets the FIRST of these that fits:
 1. setting + "set": {NAME: value} from SETTINGS (mm, cm, pt, true/false), ONLY values the sentence states; + "kinds" (lab|essay|course) only if just for some kinds (lab = lab/practical/control work, course = course work/thesis).
-2. auto + "auto": an AUTO NAME that does it. Most layout rules are in AUTO or SETTINGS: numbering of sections, subsections, items, figures, tables, formulas, appendices, pages; captions; contents; title page; new pages; hyphenation; blank lines.
-3. planned + "planned": a PLANNED NAME that will do it (checker: how numbers, units, signs are written, references to figures/tables/sources).
-4. student: what or how the student writes or chooses (wording, names, abbreviations, lists, explanations under formulas, which figures or tables to include).
-5. manual + "note": ONLY a layout rule nothing above does, which the student must do in Word by hand; note = what to do, at most 10 words.
+2. auto + "auto": an AUTO NAME that does it. Most layout rules are in AUTO or SETTINGS: numbering of sections, subsections, items, figures, tables, formulas, appendices, pages; captions; contents; title page; new pages; hyphenation; blank lines; headings kept with text; appendix headings; tables over pages; abbreviation lists; documents as appendices.
+3. checker + "checker": a CHECKER NAME, only when MLGR's text checker finds the places: how numbers, units, signs are written, references to figures/tables/sources.
+4. student: what or how the student writes or chooses (wording, names, which figures or tables to include, capital letters in what they write).
+5. manual + "note": ONLY a layout rule no SETTINGS or AUTO name does, which the student must do in Word by hand; note = what to do, at most 10 words.
 6. info: background, or a permission that changes nothing.
 Several rules in a sentence: one item per rule, same "s", each with a short "text" naming its rule. Otherwise no "text": never copy a sentence.
 Write "note" and "text" in the methodology's language (Ukrainian for a Ukrainian one), never in English unless it is English.
@@ -174,7 +187,10 @@ JSON only: {"title": "<methodology title or \"\">", "language": "<ISO 639-1>", "
 _PART = "Part {n} of {total}.{context}"
 _AGAIN = "These sentences got no item before; return an item for each of them."
 _RECHECK = ("These sentences were classified as info or none, but they read like rules. Classify each again "
-            "(setting, auto, planned, student, manual); info or none only if it really is no rule.")
+            "(setting, auto, checker, student, manual); info or none only if it really is no rule.")
+_RECHECK_MANUAL = ("These sentences were classified manual (done by hand in Word) or named nothing from the lists, but MLGR lays the work out itself. "
+                   "Classify each again: look for SETTINGS values the sentence states and for an AUTO name that does it; "
+                   "student if it is about what the student writes; manual only if nothing of that does it.")
 
 
 class ImportFailed(Exception):
@@ -333,33 +349,58 @@ def _classify(sentences: list[str], asked: list[int], header: str, import_id: in
 
 
 NO_RULE = ("info", "none")
+NAMED = ("auto", "checker", "check", "planned")       # types answered with a name from the lists
 
 
-def _recheck_no_rule(sentences: list[str], items: list[dict], n: int, total: int, import_id: int | None) -> list[dict]:
-    """Sentences answered only with "info" or "none" though they read like rules: asked about once more;
-    a new answer replaces the old one."""
-    by_sentence: dict[int, set] = {}
+def _name(item: dict) -> str:
+    kind_of = str(item.get("type") or "")
+    return str(item.get(kind_of) or item.get("auto") or item.get("checker") or item.get("check") or "").strip()
+
+
+def _known(name: str) -> bool:
+    return any(name in table or any(re.search(rf"(^|_){known}(_|$)", name) for known in table)
+               for table in (AUTO, ADDED, CHECKED, PLANNED, SETTINGS)) if name else False
+
+
+def _unsure(item: dict) -> bool:
+    """Answered "manual", or with a name that is in none of the lists: worth asking once more."""
+    return item.get("type") == "manual" or (item.get("type") in NAMED and not _known(_name(item)))
+
+
+def _recheck(sentences: list[str], items: list[dict], n: int, total: int, import_id: int | None,
+             doubt, question: str, rule_like: bool) -> list[dict]:
+    """Sentences answered only with the given types (info / none though they read like rules; manual
+    though MLGR may do it) are asked about once more; a new answer replaces the old one."""
+    by_sentence: dict[int, list] = {}
     for item in items:
         for k in item["s"]:
-            by_sentence.setdefault(k, set()).add(item.get("type"))
-    doubtful = [k for k, types in sorted(by_sentence.items())
-                if types <= set(NO_RULE) and RULE_WORDS.search(sentences[k - 1])]
+            by_sentence.setdefault(k, []).append(doubt(item))
+    doubtful = [k for k, doubts in sorted(by_sentence.items())
+                if all(doubts) and (not rule_like or RULE_WORDS.search(sentences[k - 1]))]
     if not doubtful:
         return items
     if import_id:
         _touch(import_id, stage=CHECKING)
-    again = [i for i in _classify(sentences, doubtful, _PART.format(n=n, total=total, context="") + " " + _RECHECK,
+    again = [i for i in _classify(sentences, doubtful, _PART.format(n=n, total=total, context="") + " " + question,
                                   import_id)["items"] if i.get("type") != "heading"]
     answered = {k for item in again for k in item["s"]}
-    logger.info("methodology_no_rule_rechecked", part=n, doubtful=len(doubtful), answered=len(answered))
+    logger.info("methodology_rechecked", part=n, question=question[:30], doubtful=len(doubtful), answered=len(answered))
     kept = []
     for item in items:
-        if item.get("type") in NO_RULE and set(item["s"]) <= answered:
+        if doubt(item) and set(item["s"]) <= answered:
             continue
-        if item.get("type") in NO_RULE and set(item["s"]) & answered:
+        if doubt(item) and set(item["s"]) & answered:
             item = {**item, "s": [k for k in item["s"] if k not in answered]}
         kept.append(item)
     return kept + again
+
+
+def _recheck_no_rule(sentences, items, n, total, import_id):
+    return _recheck(sentences, items, n, total, import_id, lambda i: i.get("type") in NO_RULE, _RECHECK, rule_like=True)
+
+
+def _recheck_manual(sentences, items, n, total, import_id):
+    return _recheck(sentences, items, n, total, import_id, _unsure, _RECHECK_MANUAL, rule_like=False)
 
 
 def read_part(sentences: list[str], numbers: list[int], n: int, total: int, previous_section: str = "",
@@ -382,6 +423,7 @@ def read_part(sentences: list[str], numbers: list[int], n: int, total: int, prev
         items += _classify(sentences, missing, _PART.format(n=n, total=total, context=where) + " " + _AGAIN,
                            import_id)["items"]
     items = _recheck_no_rule(sentences, items, n, total, import_id)
+    items = _recheck_manual(sentences, items, n, total, import_id)
     covered = {k for item in items for k in item["s"]}
     headings = [i for i in items if i.get("type") == "heading"]
     last_section = " ".join(sentences[k - 1] for k in headings[-1]["s"]) if headings else previous_section
@@ -393,7 +435,7 @@ def read_part(sentences: list[str], numbers: list[int], n: int, total: int, prev
 
 # ── the profile ─────────────────────────────────────────────────────────────
 
-FAMILY_OF_LANGUAGE = {"uk": "dstu", "it": "it"}
+FAMILY_OF_LANGUAGE = {"uk": "dstu", "it": "it", "sk": "sk"}
 
 
 def _coerce(value, kind: str):
@@ -433,7 +475,8 @@ def _get(data: dict, path: str, kind: str = "lab"):
 
 _VALUES_UK = {"top-right": "справа вгорі", "bottom-center": "унизу по центру", "center": "по центру",
               "left": "зліва", "indent": "з абзацного відступу", "references": "«Перелік посилань»",
-              "references_course": "«Перелік джерел посилання»"}
+              "references_course": "«Перелік джерел посилання»", "body": "після змісту", "contents": "зміст",
+              "abstract": "реферат"}
 
 
 def _shown(value, kind: str) -> str:
@@ -486,12 +529,16 @@ def _apply_settings(data: dict, raw: dict, n: str, set_by: dict) -> tuple[str, s
 
 def _named(data: dict, raw: dict, name: str, n: str, set_by: dict) -> tuple[str, str]:
     """An "auto" or "planned" answer, by the name it gives — which may be from any of the lists."""
-    if name not in AUTO and name not in PLANNED and name not in SETTINGS:
+    if name not in AUTO and name not in ADDED and name not in PLANNED and name not in CHECKED and name not in SETTINGS:
         # "checker_units", "auto_toc": the known name inside the one the model gave
-        found = [known for known in (*AUTO, *PLANNED, *SETTINGS) if re.search(rf"(^|_){known}(_|$)", name)]
+        found = [known for known in (*AUTO, *CHECKED, *ADDED, *PLANNED, *SETTINGS) if re.search(rf"(^|_){known}(_|$)", name)]
         name = max(found, key=len) if found else name
     if name in AUTO:
         return "applied", AUTO[name][1]
+    if name in CHECKED:
+        return "check", CHECKED[name][1]
+    if name in ADDED:
+        return "applied", ADDED[name][1]
     if name in PLANNED:
         return "planned", PLANNED[name][1]
     if name in SETTINGS:
@@ -504,6 +551,23 @@ def _named(data: dict, raw: dict, name: str, n: str, set_by: dict) -> tuple[str,
     return "manual", "Модель не визначила, як MLGR це виконує — перевірте й зробіть самі, якщо потрібно."
 
 
+_HEADING_LINE = re.compile(r"^\s*(\d+(\.\d+)*\.?\s+)?[^a-zа-яіїєґ]{3,120}$")
+
+
+def looks_like_heading(text: str) -> bool:
+    """«2 НУМЕРАЦІЯ СТОРІНОК», «ВСТУП»: a line in capitals, no instruction of its own."""
+    return bool(_HEADING_LINE.match(text)) and bool(re.search(r"[A-ZА-ЯІЇЄҐ]{3}", text))
+
+
+def _text_of(sentences: list[str], raw: dict) -> str:
+    return " ".join(sentences[k - 1] for k in raw["s"])
+
+
+def _unknown_value(value) -> bool:
+    """"?", "", null: the model did not know the value, so it gave none."""
+    return value is None or str(value).strip().lower() in ("", "?", "none", "null", "unknown", "n/a")
+
+
 def assemble(sentences: list[str], parts: list[dict]) -> tuple[dict, str]:
     """(ProfileData as JSON, title) from the model's answers about every sentence."""
     language = next((p["language"] for p in parts if p.get("language")), "uk")
@@ -512,43 +576,118 @@ def assemble(sentences: list[str], parts: list[dict]) -> tuple[dict, str]:
     title = next((p["title"] for p in parts if p.get("title")), "")
 
     items = [item for part in parts for item in part.get("items", [])]
-    items += [{"s": [k], "type": "unanswered"} for part in parts for k in part.get("missing", [])]
+    # left without an answer however asked: a rule as far as it reads like one, else no instruction
+    from app.services.methodology_quick import RULE_LIKE
+    items += [{"s": [k], "type": "unanswered" if RULE_LIKE.search(sentences[k - 1]) else "none"}
+              for part in parts for k in part.get("missing", [])]
     items.sort(key=lambda i: i["s"][0])
     headings = sorted((i["s"][0], " ".join(sentences[k - 1] for k in i["s"])) for i in items if i.get("type") == "heading")
     covered_by_instructions = set()
 
     instructions, set_by = [], {}
     shared = Counter(tuple(i["s"]) for i in items if i.get("type") not in ("heading", "none"))
+    # what the rules of the quick reading find: a setting the model did not give is applied all the same
+    from app.services.methodology_quick import auto_of, checked, settings_of, table_context
+
+    def net_of(raw) -> dict:
+        found = {}
+        for k in raw["s"]:
+            found.update(settings_of(sentences[k - 1]))
+        return found
+
+    # The rules are exact where the model is not (it read "spacing as in the text" as "no blank
+    # line after a heading"): a value the rules find anywhere overrules the model's other value
+    # a value the rules find on the model's own sentence backs it: then a contradiction between two
+    # sentences of the methodology is shown, not decided
+    nets = {tuple(raw["s"]): net_of(raw) for raw in items
+            if raw.get("type") not in ("heading", "none") and not looks_like_heading(_text_of(sentences, raw))}
+    net_values = {}
+    for found in nets.values():
+        for name, value in found.items():
+            net_values.setdefault(name, value)
+
+    def agrees(name, given, key) -> bool:
+        if name not in net_values or name not in SETTINGS or name in nets.get(key, {}):
+            return True
+        kind = SETTINGS[name][3]
+        try:
+            return _coerce(given, kind) == _coerce(net_values[name], kind)
+        except (TypeError, ValueError, IndexError):
+            return False
+
+    netted, named_net = set(), set()
     for raw in items:
         kind_of = str(raw.get("type") or "").strip()
         if kind_of in ("heading", "none"):
             continue
+        if looks_like_heading(_text_of(sentences, raw)):
+            continue     # «2 НУМЕРАЦІЯ СТОРІНОК»: a heading of the methodology, whatever the model said
         n = str(len(instructions) + 1)
         covered_by_instructions.update(raw["s"])
         section = next((h for at, h in reversed(headings) if at <= raw["s"][0]), "")
         text = " ".join(sentences[k - 1] for k in raw["s"])           # the methodology's own words
         rule = str(raw.get("text") or "").strip()                      # one of several rules in them
         status = STATUS_FROM_TYPE.get(kind_of, "manual")
-        how = ""
-        if kind_of in ("auto", "planned"):
-            status, how = _named(data, raw, str(raw.get(kind_of) or "").strip(), n, set_by)
+        how, own = "", set()
+        if kind_of in NAMED:
+            status, how = _named(data, raw, _name(raw), n, set_by)
         elif kind_of == "student":
             how = str(raw.get("note") or "").strip() or "Залежить від того, що ви напишете чи зробите."
         elif kind_of == "manual":
             how = str(raw.get("note") or "").strip() or "MLGR цього не робить — зробіть у Word."
         elif kind_of == "setting":
             values = raw.get("set") if isinstance(raw.get("set"), dict) else {}
+            values = {k: v for k, v in values.items() if not _unknown_value(v)}
+            in_tables = "line_spacing" in values and table_context(text)     # the spacing in tables, not of the text
+            if in_tables:
+                values = {k: v for k, v in values.items() if k != "line_spacing"}
+            if "reference_format" in values and re.search(r"посиланн\w*\s+(в|у)\s+тексті", text.lower()):
+                values = {k: v for k, v in values.items() if k != "reference_format"}   # citations, not the list
+            values = {k: v for k, v in values.items() if agrees(k, v, tuple(raw["s"]))}
+            own = set(values)
             other = [name for name in values if name not in SETTINGS]
-            if values and len(other) == len(values):      # a name from AUTO or PLANNED given as a setting
+            if in_tables and not values:
+                status, how = _named(data, raw, "table_spacing", n, set_by)
+            elif values and len(other) == len(values):      # a name from AUTO or PLANNED given as a setting
                 status, how = _named(data, raw, str(other[0]), n, set_by)
             else:
-                status, how = _apply_settings(data, raw, n, set_by)
+                status, how = _apply_settings(data, {**raw, "set": values}, n, set_by)
+                if in_tables and status == "applied":
+                    how = f"{how} {AUTO['table_spacing'][1]}"
         elif kind_of == "unanswered":
             status, how = "manual", UNANSWERED
         elif kind_of == "unread":            # the quick reading, without the model
             status, how = "manual", UNREAD
         elif kind_of != "info":
             status, how = "manual", "Не вдалося визначити, як це виконати — перевірте самі."
+        found = {}
+        if tuple(raw["s"]) not in netted:
+            # a value already set the same way counts too: this instruction is done all the same
+            # (but what this instruction already names is not named twice)
+            found = {name: v for name, v in net_of(raw).items()
+                     if name not in own and f"{SETTINGS[name][2]} —" not in how}
+        if found:
+            netted.add(tuple(raw["s"]))
+            done, done_how = _apply_settings(data, {"set": found}, n, set_by)
+            if done == "applied" and status == "applied" and how:
+                how = f"{done_how} {how}"
+            elif done == "applied" or status not in ("applied", "check"):
+                status, how = done, done_how
+        # what MLGR does by the words of the rule, if the model sent the student to do it
+        # (a setting the model made up, which only clashes with others, too)
+        if not found and tuple(raw["s"]) not in named_net and (
+                status == "student" or (status == "manual" and not how.startswith("Профіль:"))
+                or (kind_of == "info" and RULE_WORDS.search(text))):
+            name = auto_of(text)
+            if name:
+                named_net.add(tuple(raw["s"]))
+                status, how = _named(data, raw, name, n, set_by)
+        # the text checker: only for what it finds
+        if status == "check" and not checked(text):
+            status, how = "student", "Залежить від того, що ви напишете чи зробите."
+        elif status in ("student", "manual", "info") and not how.startswith("Профіль:") and checked(text) \
+                and (status != "info" or RULE_WORDS.search(text)):
+            status, how = "check", CHECKED["checker"][1]
         if rule and shared[tuple(raw["s"])] > 1:
             how = f"Правило: {rule}. {how}".strip()
         instructions.append({"id": n, "section": section[:200], "text": text[:2000], "status": status,
@@ -564,10 +703,19 @@ def skipped_sentences(sentences: list[str], parts: list[dict]) -> list[dict]:
     """The sentences not taken for instructions (headings, contents, examples), so that the student
     can look through them too: by the model, or set aside by their look before it ("aside")."""
     kinds = {k: {"aside"} for k in set_aside(sentences)}
+    from app.services.methodology_quick import RULE_LIKE
     for part in parts:
         for item in part.get("items", []):
             for k in item["s"]:
                 kinds.setdefault(k, set()).add(str(item.get("type")))
+        for k in part.get("missing", []):           # no answer, and it does not read like a rule
+            if not RULE_LIKE.search(sentences[k - 1]):
+                kinds.setdefault(k, set()).add("none")
+    for part in parts:                               # as assemble() takes them: headings, not rules
+        for item in part.get("items", []):
+            if looks_like_heading(_text_of(sentences, item)):
+                for k in item["s"]:
+                    kinds[k] = {"heading"}
     return [{"n": k, "text": sentences[k - 1], "heading": "heading" in kinds[k], "aside": kinds[k] == {"aside"}}
             for k in range(1, len(sentences) + 1) if kinds.get(k) and kinds[k] <= {"heading", "none", "aside"}]
 

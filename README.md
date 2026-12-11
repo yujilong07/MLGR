@@ -8,7 +8,7 @@
 
 Write the content; MLGR builds a properly formatted `.docx`, PDF or LaTeX document,
 and AI drafts the introduction and the conclusion from your own work.
-In Ukrainian, English or Italian, formatted the way that country expects.
+In Ukrainian, English, Italian or Slovak, formatted the way that country expects.
 
 <a href="https://mlgr.onrender.com"><img src="https://img.shields.io/badge/▶%20Try%20it%20live-mlgr.onrender.com-ec4899?style=for-the-badge&labelColor=2b2040" alt="Try it live"></a>
 
@@ -40,7 +40,7 @@ In Ukrainian, English or Italian, formatted the way that country expects.
 ### 📝 Four kinds of work
 - **Лабораторна / практична** with the purpose of the work, steps and results
 - **Реферат** with an introduction and local numbering
-- **Курсова робота / проєкт** with a task sheet, calendar plan, abbreviations, three heading levels and appendices А, Б, В…
+- **Курсова робота / проєкт** with a task sheet, calendar plan, abbreviations (sorted, in two columns), four heading levels (1.1.1.1) and appendices А, Б, В… — a ready PDF document can go into an appendix page by page
 - **Кваліфікаційна (дипломна) робота** with its title page, a task sheet numbered as one page, a РЕФЕРАТ whose pages, tables, figures, sources and appendices are counted for you, and «Висновки до розділу» in the contents
 - Title pages for **27 universities and colleges** and for **schools**, filled from your saved profile
 
@@ -51,7 +51,8 @@ In Ukrainian, English or Italian, formatted the way that country expects.
 - Text, code, formulas and tables in **any order** inside a section
 - Inline math `$…$`, a formula toolbar, and **Python → LaTeX** (latexify, the code is never run)
 - Paste a table straight from **Excel / Google Sheets**
-- Screenshots with captions, order and a lightbox, stored safely in the database
+- Screenshots with captions, an explanation under the figure, order and a lightbox, stored safely in the database
+- Formulas without a number, nested lists with their own indents
 - **LaTeX mode**: edit the whole work as LaTeX source, switch back any time
 
 </td>
@@ -73,6 +74,8 @@ In Ukrainian, English or Italian, formatted the way that country expects.
 - **PDF** preview rendered on the server
 - **LaTeX** export as a `.zip` ready for Overleaf
 - Times New Roman 14, 1.5 spacing, margins, numbered figures / tables / formulas / listings, all per ДСТУ 3008:2015
+- A table that goes on to the next page repeats its header under «Продовження таблиці N» — in PDF, Word and LaTeX
+- **Text check**: finds «45%» and «5кг», «0.75», «12500», signs = < > in the text, a list without a colon, figures, tables, formulas and sources never referred to, sources out of order; a click takes you to the place
 
 </td>
 </tr>
@@ -87,10 +90,11 @@ In Ukrainian, English or Italian, formatted the way that country expects.
 </td>
 <td valign="top">
 
-### 🌍 Three languages, three standards
-- Interface in **Українська · English · Italiano**, picked from the browser, switchable on every page
+### 🌍 Four languages, four standards
+- Interface in **Українська · English · Italiano · Slovenčina**, picked from the browser, switchable on every page
 - Each report has its own **document language** and **formatting standard**:
-  ДСТУ 3008:2015 (Ukraine), Italian university conventions (frontespizio, *Figura 1:*), international APA-like
+  ДСТУ 3008:2015 (Ukraine), Italian university conventions (frontespizio, *Figura 1:*), international APA-like,
+  Slovak university conventions (titulný list, *Obrázok 1:*, references by STN ISO 690)
 - They are chosen separately: an English-taught programme at a Ukrainian university writes in English, formatted by ДСТУ
 - Headings, captions, title pages and AI text follow the document's language
 
@@ -103,6 +107,7 @@ In Ukrainian, English or Italian, formatted the way that country expects.
 - Build queue with limited concurrency and a place-in-queue indicator
 - Stateless web service: scale it out behind a load balancer
 - Strict CSP, rate limits, quotas, size limits: see [SECURITY.md](SECURITY.md)
+- Password reset and e-mail verification by single-use links (Brevo's free HTTP API); a reset signs out every other device
 - 200+ tests and CI on every push
 
 </td>
@@ -152,6 +157,9 @@ DATABASE_URL=postgresql://postgres:postgres@postgres:5432/lab_report_db
 REDIS_URL=redis://redis:6379
 SECRET_KEY=change-me          # openssl rand -hex 32
 GROQ_API_KEY=your-groq-api-key
+# optional: password reset and e-mail verification (free Brevo account, see SECURITY.md)
+# BREVO_API_KEY=...
+# MAIL_FROM=you@example.com
 ```
 
 ```bash
@@ -214,7 +222,7 @@ MLGR/
 │   └── tests/
 ├── frontend/              # landing, auth, dashboard, editor
 │   ├── i18n.js            # interface language: translates the pages as they render
-│   └── i18n-dict.js       # [Ukrainian, English, Italian] for every interface string
+│   └── i18n-dict.js       # [Ukrainian, English, Italian, Slovak] for every interface string
 ├── deploy/                # Caddyfile, .env example for a VPS
 ├── docs/assets/           # logo, demo GIFs
 ├── Dockerfile             # Render: API + frontend in one container
@@ -278,7 +286,7 @@ master            production: Render deploys every push
 4. Urgent production fixes: a `fix/*` branch from `master`, merged into `master` and then into `develop`.
 
 **Translations.** The pages and `app.js` are written in Ukrainian; [`frontend/i18n-dict.js`](frontend/i18n-dict.js)
-holds `[Ukrainian, English, Italian]` for each string (`{0}` marks a part that changes). Open a page with
+holds `[Ukrainian, English, Italian, Slovak]` for each string (`{0}` marks a part that changes). Open a page with
 another interface language and run `i18n.missing` in the console to list what is not translated yet.
 Words that go into the documents live in [`backend/app/services/locale.py`](backend/app/services/locale.py).
 

@@ -68,7 +68,7 @@ def test_kind_rules_come_from_the_profile(tmp_path, monkeypatch):
 
 def test_profile_crud_and_report(client, auth_headers):
     listed = client.get("/profiles", headers=auth_headers).json()
-    assert [p["id"] for p in listed["presets"]] == ["dstu", "it", "intl"] and listed["own"] == []
+    assert [p["id"] for p in listed["presets"]] == ["dstu", "it", "intl", "sk"] and listed["own"] == []
 
     created = client.post("/profiles", headers=auth_headers,
                           json={"name": "ХНУРЕ, економіка 2022", "data": _custom(margins_mm=[25, 15, 20, 30])})
@@ -119,9 +119,9 @@ def test_templates_endpoint_gives_the_presets(client):
 
 # ── a profile made from a real methodology (services/profile_library.py) ────
 
-def _nure_report(kind="essay", **kw):
+def _nure_report(kind="essay", library="nure-econ-2022", **kw):
     from app.services.profile_library import LIBRARY
-    data = LIBRARY["nure-econ-2022"]["data"].model_dump(mode="json")
+    data = LIBRARY[library]["data"].model_dump(mode="json")
     return _report(kind=kind, format_profile=data, introduction="Вступ.", bibliography=["Джерело"], sections=[
         {"title": "Теоретичні аспекти", "blocks": [],
          "subsections": [{"title": "Поняття", "blocks": [
@@ -136,10 +136,76 @@ def test_library_profile_lists_every_instruction():
     data = LIBRARY["nure-econ-2022"]["data"]
     ids = [i.id for i in data.source.instructions]
     assert len(ids) == len(set(ids)) and len(ids) > 100
-    assert {i.status for i in data.source.instructions} <= {"applied", "check", "planned", "student", "info"}
+    assert {i.status for i in data.source.instructions} <= {"applied", "check", "student", "manual", "info"}   # none planned
+    # nothing left to the student to fix by hand (10.4, a multi-line formula, is done since 2026-12-11)
+    assert not [i.id for i in data.source.instructions if i.status == "manual"]
     assert all(i.how or i.status in ("applied", "info") for i in data.source.instructions)
     assert ProfileData.model_validate(data.model_dump(mode="json")) == data
 
+
+
+_DEPARTMENTS = ("nure-mte-bachelor-2020", "nure-meepp-bachelor-2019", "nure-sp-master-2021", "nure-itp-master-2018")
+
+
+def test_department_profiles_list_every_instruction():
+    """The methodologies of other ХНУРЕ departments: every instruction, and what MLGR does not do yet is said."""
+    from app.services.profile_library import LIBRARY
+    for key in _DEPARTMENTS:
+        data = LIBRARY[key]["data"]
+        items = data.source.instructions
+        ids = [i.id for i in items]
+        assert len(ids) == len(set(ids)) and len(ids) > 90, key
+        assert {i.status for i in items} <= {"applied", "check", "student", "manual", "info"}, key
+        assert all(i.how or i.status in ("applied", "info") for i in items), key
+        assert data.source.url.startswith("http"), key
+        assert ProfileData.model_validate(data.model_dump(mode="json")) == data
+        manual = {i.id: i for i in items if i.status == "manual"}
+        # what MLGR does not do yet is told honestly, with the way round in Word
+        assert manual and all("Word" in i.how for i in manual.values()), key
+        # done since: «Додаток А», the titles of the elements, the key words, the ABSTRACT, page numbers
+        done = [i for i in items if i.status == "applied"]
+        assert any("Додаток" in i.text for i in done) and any("Перелік умовних позначень" in i.text for i in done)
+        assert any("номер" in i.text and "крапки" in i.text for i in done), key
+    texts = lambda key: " ".join(i.text for i in LIBRARY[key]["data"].source.instructions)
+    assert "англійською" in texts("nure-mte-bachelor-2020") and "ГЮІК" in texts("nure-meepp-bachelor-2019")
+    assert "ГЮИК" in texts("nure-itp-master-2018") and "ГЮИК" not in texts("nure-sp-master-2021")
+
+
+def test_department_profiles_in_word(tmp_path, monkeypatch):
+    monkeypatch.setenv("GENERATED_DIR", str(tmp_path))
+    margins = lambda s: [round(m.mm) for m in (s.top_margin, s.right_margin, s.bottom_margin, s.left_margin)]
+    # bachelor (МТЕ): 20/10/20/30, «Таблиця» on the left, «ПЕРЕЛІК ПОСИЛАНЬ», two blank lines after 1.1
+    doc = Document(build_report_docx(_nure_report(library="nure-mte-bachelor-2020")))
+    paras = {p.text: p for p in doc.paragraphs}
+    assert margins(doc.sections[-1]) == [20, 10, 20, 30]
+    assert not paras["Таблиця 1.1 – Показники"].paragraph_format.first_line_indent
+    assert "ПЕРЕЛІК ПОСИЛАНЬ" in paras and "ПЕРЕЛІК ДЖЕРЕЛ ПОСИЛАННЯ" not in paras
+    line = Pt(14 * 1.15 * 1.5)
+    assert paras["1 ТЕОРЕТИЧНІ АСПЕКТИ"].paragraph_format.space_after == 0
+    assert abs(paras["1.1 Поняття"].paragraph_format.space_after - 2 * line) < Pt(0.1)
+    assert paras["де П – питома вага, %;"].paragraph_format.first_line_indent == 0
+    meepp = {p.text for p in Document(build_report_docx(_nure_report(library="nure-meepp-bachelor-2019"))).paragraphs}
+    assert "ПЕРЕЛІК ДЖЕРЕЛ ПОСИЛАННЯ" in meepp
+    # master (системотехніка): 20/10/20/25, interval 1,3, one blank line after each heading, also between two
+    doc = Document(build_report_docx(_nure_report(library="nure-sp-master-2021")))
+    paras = {p.text: p for p in doc.paragraphs}
+    assert margins(doc.sections[-1]) == [20, 10, 20, 25]
+    assert doc.styles["Normal"].paragraph_format.line_spacing == 1.3
+    line = Pt(14 * 1.15 * 1.3)
+    assert abs(paras["1 ТЕОРЕТИЧНІ АСПЕКТИ"].paragraph_format.space_after - line) < Pt(0.1)
+    assert abs(paras["1.1 Поняття"].paragraph_format.space_after - line) < Pt(0.1)
+    assert not paras["Таблиця 1.1 – Показники"].paragraph_format.first_line_indent
+    assert "ПЕРЕЛІК ДЖЕРЕЛ ПОСИЛАНЬ" in paras
+
+
+def test_department_profiles_in_pdf_and_latex():
+    for key in _DEPARTMENTS:
+        r = _nure_report("thesis", library=key, abstract="Об’єкт дослідження.", keywords="метод, модель")
+        html = build_report_html(r)
+        assert ".table-caption { text-indent: 0cm; text-align: left;" in html, key
+        assert '<p class="where">де П – питома вага, %;</p>' in html, key
+        tex = build_tex_document(r, to_latex_body(r))
+        assert "\\hyphenpenalty=10000" in tex, key
 
 def test_nure_profile_in_word(tmp_path, monkeypatch):
     monkeypatch.setenv("GENERATED_DIR", str(tmp_path))
@@ -178,7 +244,9 @@ def test_nure_profile_in_pdf_and_latex():
 
 def test_library_profile_copy(client, auth_headers):
     listed = client.get("/profiles", headers=auth_headers).json()
-    assert [p["id"] for p in listed["library"]] == ["nure-econ-2022"]
+    assert [p["id"] for p in listed["library"]] == ["nure-econ-2022", "nure-mte-bachelor-2020",
+                                                    "nure-meepp-bachelor-2019", "nure-sp-master-2021",
+                                                    "nure-itp-master-2018"]
     first = client.post("/profiles/library/nure-econ-2022", headers=auth_headers)
     assert first.status_code == 200 and first.json()["data"]["source"]["instructions"]
     again = client.post("/profiles/library/nure-econ-2022", headers=auth_headers).json()

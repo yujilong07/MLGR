@@ -22,6 +22,10 @@ def _num(text: str) -> float:
     return float(text.replace(",", "."))
 
 
+def table_context(sentence: str) -> bool:
+    return _context(sentence) == "table"
+
+
 def _context(sentence: str) -> str:
     """What a size or a spacing in the sentence is about: the text, the tables, the code, page numbers."""
     low = sentence.lower()
@@ -85,7 +89,7 @@ def _indent(sentence: str) -> dict:
 def _layout(sentence: str) -> dict:
     low = sentence.lower()
     found = {}
-    if re.search(r"номер\w* сторін|сторінк\w*[^.]{0,30}нумер", low):
+    if re.search(r"номер\w* сторін|сторінк\w*[^.]{0,30}(нумер|номер)", low):
         if re.search(r"прав\w*\s+верхн\w*\s+кут|верхн\w*\s+прав\w*\s+кут", low):
             found["page_number"] = "top-right"
         elif re.search(r"(внизу|нижн\w*)[^.]{0,40}(посередин|по центру|центр)|(посередин|по центру)[^.]{0,40}(внизу|нижн)",
@@ -118,7 +122,104 @@ def _layout(sentence: str) -> dict:
     if re.search(r"(вище|перед)\s+(та|і|й)\s+(нижче|після)\s+[^.]{0,40}(рисунк|таблиц|формул)", low) \
             and re.search(r"(вільн|порожн|пуст)\w*\s*\)?\s*рядк", low):
         found["spaced_blocks"] = True
+    # «Таблиця 2.1» over the table: at the paragraph indent, or centred
+    if re.search(r"(словом|слово|надпис\w*)\s+«таблиц", low):
+        if re.search(r"з\s+абзацн\w*\s+відступ", low):
+            found["table_caption_align"] = "indent"
+        elif re.search(r"посередині|по\s+центру|симетрично", low):
+            found["table_caption_align"] = "center"
+    # the explanation under a formula begins with «де»: at the indent or not
+    if re.search(r"«де»", low):
+        if re.search(r"без\s+абзацн\w*\s+відступ", low):
+            found["formula_where_indent"] = False
+        elif re.search(r"з\s+абзацн\w*\s+відступ", low):
+            found["formula_where_indent"] = True
+    # every sheet is counted from the title page, but numbers are put from a later one
+    if re.search(r"починаючи\s+з\s+титульн", low) and \
+            re.search(r"номер\w*\s+сторін\w*[^.]{0,40}(лише|тільки)\s+з", low):
+        found["numbers_from_body"] = True
+    if re.search(r"перелік\w*\s+джерел\s+посилання", low) and re.search(r"заголов", low):     # its heading
+        found["references_title"] = "references_course"
+    # the title page and the task have no number, the next pages have (the РЕФЕРАТ of a thesis on)
+    if re.search(r"титульн\w*\s+аркуш\w*\s+(та|і|й)\s+(аркуш\w*\s+)?завданн\w*[^.]{0,100}"
+                 r"(номер\w*\s+не\s+(ставлять|проставляють)|не\s+ставлять\s+номер|без\s+номер)", low):
+        found.update(numbers_from_body=True, numbers_start="abstract")
+    # «усі структурні елементи до «Змісту» … включають до загальної нумерації»: ЗМІСТ is numbered
+    if re.search(r"до\s+«?змісту»?[^.]{0,160}(включають|входять)\s+до\s+загальн\w*\s+нумерац", low):
+        found.update(numbers_from_body=True, numbers_start="contents")
+    # «слово «Додаток» … малими літерами з першої великої» (ДСТУ 3008:2015) or in capitals
+    if re.search(r"слово\s+«додаток", low):
+        if re.search(r"мал\w*\s+літер", low):
+            found["appendix_upper"] = False
+        elif re.search(r"велик\w*\s+літер", low) or "«ДОДАТОК" in sentence:
+            found["appendix_upper"] = True
+    # «ключові слова … за абеткою», or «… перед текстом реферату … за абеткою» (the key words of the sentence before)
+    if re.search(r"(ключов\w*\s+сл[іо]\w*|перед\s+текстом\s+реферат\w*)[^.]{0,250}"
+                 r"(за\s+абеткою|в\s+алфавітн\w*\s+порядк|абетков\w*\s+порядк)", low):
+        found["keywords_sorted"] = True
+    if re.search(r"(реферат|анотаці)\w*[^.]{0,120}(українською|державною)\s+(та|і|й)\s+англійською", low):
+        found["abstract_english"] = True
     return found
+
+
+# what MLGR always does, by the words of a rule (names of methodology_import.AUTO / ADDED): the model
+# answers "manual" or "student" for some of them however it is asked. Only plain wordings: a rule
+# taken for one MLGR does not do would tell the student it is done.
+AUTO_RULES = [
+    ("headings_plain", r"після\s+номер\w*\s+(розділ|підрозділ|пункт)\w*[^.]{0,20}крапк\w*\s+не\s+став"),
+    ("keep_heading", r"(внизу|нижн\w*\s+частин\w*)\s+сторінки[^.]{0,80}(один|лише|тільки)\s+рядок"),
+    ("pdf_appendix", r"(копі\w+\s+документа|документ\w*,?\s+(який|що)\s+ма\w+\s+самостійне\s+значення)"),
+    ("appendix_heading", r"слово\s+«додаток[^»]*»[^.]{0,40}(посередині|по\s+центру|симетрично)|"
+                         r"(посередині|по\s+центру|симетрично)[^.]{0,40}слово\s+«додаток|"
+                         r"заголов\w*[^.]{0,40}на\s+наступному\s+рядку\s+під\s+словом\s+«додаток"),
+    ("abbreviations_columns", r"скорочен\w*[^.]{0,80}(за\s+абеткою|абетков\w*\s+порядк)|"
+                              r"абетков\w*\s+порядк\w*[^.]{0,40}скорочен"),
+    ("figure_legend", r"пояснювальн\w*\s+дан\w*[^.]{0,40}під\s+рисунком|під\s+рисунком[^.]{0,40}пояснювальн\w*\s+дан"),
+    ("figure_numbering", r"номер\w*\s+рисунка\s+склада\w*\s+з\s+номера\s+розділу"),
+    ("table_continuation", r"«продовження\s+таблиці"),
+    ("nested_lists", r"позиції\s+переліку[^.]{0,80}відступ\w*\s+відносно\s+попереднього"),
+    ("references_list", r"перелік\w*\s+джерел[^.]{0,120}після\s+[^.]{0,30}«?висновк"),
+    ("units_nbsp", r"нерозривн\w*\s+пробіл"),
+    ("appendix_numbering", r"нумерувати\s+в\s+межах\s+кожного\s+додатка|перед\s+кожним\s+номером\s+вказують\s+літеру\s+додатка"),
+    ("appendix_pages", r"додатк\w*\s+входять\s+до\s+(загальної|наскрізної)\s+нумерації"),
+    ("formula_indices", r"індекс\w*[^.]{0,80}(однаков\w*\s+розмір|менш\w*\s+за)"),
+    ("black_text", r"шрифт\w*\s+друку[^.]{0,80}(чітк|чорн)|щільність\s+тексту[^.]{0,30}однаков"),
+    ("table_caption", r"слово\s+«таблиця»[^.]{0,60}(пишуть|друкують)|заголов\w*\s+таблиці[^.]{0,120}над\s+таблиц"),
+    ("formula_layout", r"формул\w*\s+розміщують[^.]{0,80}посередині\s+рядка|"
+                       r"номер\w*\s+формул\w*[^.]{0,60}праворуч[^.]{0,60}дужках|"
+                       r"багаторядков\w*\s+формул[^.]{0,80}номер\w*[^.]{0,40}останн\w*\s+рядк"),
+]
+
+
+# what the text checker (services/text_check.py) finds, by the words of a rule. The model calls many
+# other rules about numbers and words "checker" too: only these are checked.
+CHECK_RULES = [
+    r"позначен\w*\s+одиниц\w*[^.]{0,120}(крапк|проміж|пробіл)|(крапк|проміж|пробіл)\w*[^.]{0,80}позначен\w*\s+одиниц",
+    r"(багатозначн|4-значн|чотиризначн)\w*[^.]{0,80}груп",
+    r"десят\w*\s+дроб\w*[^.]{0,80}ком",
+    r"математичн\w*\s+позначен\w*[^.]{0,80}(тільки|лише)\s+у\s+формулах",
+    r"перед\s+переліком\s+ставлять\s+двокрапку",
+    r"позиці\w*\s+переліку[^.]{0,40}з\s+малої\s+літери",
+    r"^(?![^.]*таблиц)[^.]*заголовк\w*[^.]{0,60}крапк\w*\s+(в|у)\s+кінці\s+не\s+став",
+    r"(рисунок|таблиц\w*)\s+(повин\w*|має|мають)\s+мати\s+(назву|заголов)",
+    r"на\s+(всі|кожн\w*)\s+(ілюстрац|рисун|таблиц|формул)\w*[^.]{0,40}посилан",
+    r"посиланн\w*[^.]{0,80}одноманітн",
+    r"у\s+відповідних\s+місцях\s+тексту\s+мають\s+бути\s+посилання|посиланн\w*\s+в\s+тексті\s+на\s+джерела",
+    r"в\s+порядку,?\s+в\s+якому\s+вони\s+вперше\s+згадуються",
+    r"нумерують\s+(лише|тільки)\s+ті\s+формули[^.]{0,40}посилан",
+]
+
+
+def checked(sentence: str) -> bool:
+    """Whether the text checker finds what this rule asks for."""
+    low = sentence.lower()
+    return any(re.search(rule, low) for rule in CHECK_RULES)
+
+
+def auto_of(sentence: str) -> str | None:
+    """The name of what MLGR does for this rule, by its words; None if no rule says so plainly."""
+    low = sentence.lower()
+    return next((name for name, rule in AUTO_RULES if re.search(rule, low)), None)
 
 
 def settings_of(sentence: str) -> dict:
@@ -140,7 +241,9 @@ def _language(text: str) -> str:
     cyrillic = len(re.findall(r"[а-яіїєґ]", sample))
     if cyrillic > len(sample) / 10:
         return "uk"
-    return "it" if len(re.findall(r"\b(della|delle|che|sono|il|la)\b", sample)) > 20 else "en"
+    if len(re.findall(r"\b(della|delle|che|sono|il|la)\b", sample)) > 20:
+        return "it"
+    return "sk" if len(re.findall(r"\b(je|sa|na|ktor\w+|alebo|práce)\b", sample)) > 20 else "en"
 
 
 def read(text: str, title: str = "") -> tuple[dict, list[dict]]:

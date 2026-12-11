@@ -73,7 +73,7 @@ def test_course_structure_and_numbering(tmp_path, monkeypatch):
         ("Heading 1", "2 КІНЕМАТИЧНЕ ДОСЛІДЖЕННЯ МЕХАНІЗМІВ"),
         ("Heading 1", "ВИСНОВКИ"),
         ("Heading 1", "ПЕРЕЛІК ДЖЕРЕЛ ПОСИЛАННЯ"),
-        ("Heading 1", "ДОДАТОК А\nКреслення"),
+        ("Heading 1", "Додаток А\nКреслення"),
     ]
     texts = [p.text for p in doc.paragraphs]
     assert "Таблиця 1.1 – Вихідні дані для варіанта 3-3/9" in texts
@@ -81,7 +81,7 @@ def test_course_structure_and_numbering(tmp_path, monkeypatch):
     assert any(t.endswith("(1.1)") for t in texts)
     toc = [p.text for p in doc.paragraphs if p.style.name.startswith("toc ")]
     assert any(t.startswith("1.1.1 Остання група Ассура") for t in toc)
-    assert any(t.startswith("ДОДАТОК А Креслення") for t in toc)
+    assert any(t.startswith("Додаток А Креслення") for t in toc)
 
 
 def test_course_spacing_and_page_setup(tmp_path, monkeypatch):
@@ -142,7 +142,7 @@ def test_course_pdf_html():
     html = build_report_html(_course())
     assert 'class="task"' in html and 'class="plan"' in html
     assert "Таблиця 1.1 – Вихідні дані" in html and "<thead>" in html
-    assert "<h3" in html and "ДОДАТОК А<br>Креслення" in html
+    assert "<h3" in html and "Додаток А<br>Креслення" in html
     assert "margin: 20mm 15mm 20mm 30mm" in html and "font: 12pt" in html
 
 
@@ -152,7 +152,8 @@ def test_course_latex_round_trip():
     assert "\\subsubsection{Остання група Ассура}" in src and "\\appendix" in src and "\\begin{tabular}" in src
     parsed = parse_latex_body(src, "course", set())
     assert parsed["warnings"] == []
-    assert parsed["abbreviations"] == r.meta["abbreviations"]
+    # alphabetical in the document, so in the source too (ДСТУ 3008:2015)
+    assert parsed["abbreviations"] == "ВПС – видавничо-поліграфічна справа\nКП – курсовий проєкт"
     assert parsed["introduction"] == r.introduction
     first = parsed["sections"][0]
     table = first["subsections"][0]["blocks"][0]
@@ -202,4 +203,4 @@ def test_image_in_a_level_three_item(client, auth_headers, report_id):
     r = client.patch(f"/reports/{report_id}/images/{img['id']}", headers=auth_headers, json={"section_path": "1.0.2"})
     assert r.status_code == 200 and r.json()["section_path"] == "1.0.2"
     assert client.patch(f"/reports/{report_id}/images/{img['id']}", headers=auth_headers,
-                        json={"section_path": "1.0.2.3"}).status_code == 422
+                        json={"section_path": "1.0.2.3.4"}).status_code == 422

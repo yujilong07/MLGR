@@ -8,8 +8,8 @@ Gender = Literal["m", "f"]
 Kind = Literal["lab", "essay", "course", "thesis"]
 Level = Literal["university", "school"]
 EditorMode = Literal["form", "latex"]
-Language = Literal["uk", "en", "it"]
-Standard = Literal["dstu", "it", "intl"]
+Language = Literal["uk", "en", "it", "sk"]
+Standard = Literal["dstu", "it", "intl", "sk"]
 
 # Size limits: generous for any real work (a 100-page course work is far below them), but a
 # single request can no longer fill the database or the memory of the server.

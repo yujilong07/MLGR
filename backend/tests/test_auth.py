@@ -126,3 +126,20 @@ def test_errors_are_in_ukrainian(client):
     r = client.post("/auth/register", json={"email": "a@gmail.com", "password": "short"})
     assert r.status_code == 422 and "8 символів" in r.json()["detail"][0]["msg"]
     assert client.post("/auth/register", json={"email": "test@1", "password": "password123"}).status_code == 422
+
+
+def test_session_is_renewed_while_the_user_works(client, auth_headers):
+    """A request in the second half of the session brings a fresh token; an hour of work does
+    not end the session, an hour without requests does."""
+    from datetime import timedelta
+    from app.services.auth_service import RENEW_HEADER, SESSION_TTL, create_access_token
+    fresh = client.get("/reports", headers=auth_headers)
+    assert fresh.status_code == 200 and RENEW_HEADER not in fresh.headers
+    me = client.get("/auth/me", headers=auth_headers).json()
+    old = create_access_token({"email": me["email"], "v": 0}, SESSION_TTL / 4)
+    res = client.get("/reports", headers={"Authorization": f"Bearer {old}"})
+    assert res.status_code == 200
+    renewed = res.headers[RENEW_HEADER]
+    assert client.get("/reports", headers={"Authorization": f"Bearer {renewed}"}).status_code == 200
+    expired = create_access_token({"email": me["email"], "v": 0}, -timedelta(minutes=1))
+    assert client.get("/reports", headers={"Authorization": f"Bearer {expired}"}).status_code == 401

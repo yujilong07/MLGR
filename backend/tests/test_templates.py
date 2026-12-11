@@ -37,7 +37,7 @@ def _texts(resolved):
 
 # template id prefix -> (language, standard) of the report it is for
 _PREFIXES = {"dstu_en_": ("en", "dstu"), "it_it_": ("it", "it"), "it_en_": ("en", "it"),
-             "intl_en_": ("en", "intl"), "intl_it_": ("it", "intl"), "": ("uk", "dstu")}
+             "intl_en_": ("en", "intl"), "intl_it_": ("it", "intl"), "sk_sk_": ("sk", "sk"), "": ("uk", "dstu")}
 
 
 def _split_id(tid):
@@ -56,7 +56,8 @@ def test_every_template_builds_docx_pdf_and_tex(tid, tmp_path, monkeypatch):
     tables = [c.text for t in Document(build_report_docx(r)).tables for row in t.rows for c in row.cells]
     assert "Ліцей № 1" in texts
     if "city" in str(TEMPLATES[tid]["title_page"]):
-        assert any(t.startswith("Львів") for t in texts)
+        # its own line, or (Slovak titulný list) a column beside the author
+        assert any(t.startswith("Львів") for t in texts + tables)
     assert "Петренко О. О." in "".join(texts + tables)
     assert "Ліцей № 1" in build_report_html(r)
     assert "Ліцей № 1" in build_tex_document(r, "")

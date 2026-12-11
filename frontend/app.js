@@ -6,15 +6,31 @@ const API_URL = location.port === '3000' ? 'http://localhost:8000' : '/api';
 /* ═══════════════════════════════════════════════════════
    AUTH
 ═══════════════════════════════════════════════════════ */
+// A session token expires (the server says when, in its "exp"). An expired one left in the
+// browser must count as none: otherwise the login page sends you on to the app, its first
+// request is refused, and you are thrown back out
+const tokenAlive = t => {
+  try {
+    const { exp } = JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return !exp || exp * 1000 > Date.now() + 10_000;
+  } catch { return false; }
+};
+const SESSION_ENDED = 'auth.html?tab=login&ended=1';
+
 const auth = {
-  token:      () => localStorage.getItem('mlgr_token'),
+  token: () => {
+    const t = localStorage.getItem('mlgr_token');
+    if (t && !tokenAlive(t)) { auth.clearToken(); auth.clearUser(); auth.ended = true; return null; }
+    return t;
+  },
+  ended: false,
   setToken:   (t) => localStorage.setItem('mlgr_token', t),
   clearToken: () => localStorage.removeItem('mlgr_token'),
   user:       () => { try { return JSON.parse(localStorage.getItem('mlgr_user')); } catch { return null; } },
   setUser:    (u) => localStorage.setItem('mlgr_user', JSON.stringify(u)),
   clearUser:  () => localStorage.removeItem('mlgr_user'),
   guard: () => {
-    if (!auth.token()) { window.location.href = 'auth.html'; }
+    if (!auth.token()) { window.location.href = auth.ended ? SESSION_ENDED : 'auth.html'; }
   },
   logout: async () => {
     try { await req('DELETE', '/auth/logout'); } catch { /* ignore */ }
@@ -27,11 +43,19 @@ const auth = {
 /* ═══════════════════════════════════════════════════════
    HTTP CLIENT
 ═══════════════════════════════════════════════════════ */
+// While the user works the server renews the session: a fresh token comes in X-Session-Token
+async function apiFetch(url, options) {
+  const res = await fetch(url, options);
+  const fresh = res.headers.get('X-Session-Token');
+  if (fresh) auth.setToken(fresh);
+  return res;
+}
+
 async function req(method, path, body) {
   const headers = { 'Content-Type': 'application/json' };
   if (auth.token()) headers['Authorization'] = `Bearer ${auth.token()}`;
 
-  const res = await fetch(`${API_URL}${path}`, {
+  const res = await apiFetch(`${API_URL}${path}`, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -40,7 +64,9 @@ async function req(method, path, body) {
   // 401 on a normal request = the session expired -> back to the start page. But a wrong password
   // on /auth/login is also 401: that one must reach the form as an error message
   if (res.status === 401 && !path.startsWith('/auth/login') && !path.startsWith('/auth/register')) {
-    auth.clearToken(); auth.clearUser(); window.location.href = 'index.html'; return;
+    // the caller never hears back: no error message flashes while the page goes
+    auth.clearToken(); auth.clearUser(); window.location.href = SESSION_ENDED;
+    return new Promise(() => {});
   }
   if (res.status === 204) return null;
   if (!res.ok) {
@@ -51,7 +77,7 @@ async function req(method, path, body) {
 }
 
 async function download(path, filename) {
-  const res = await fetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${auth.token()}` } });
+  const res = await apiFetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${auth.token()}` } });
   if (!res.ok) throw new Error('Не вдалось скачати файл');
   const blob = await res.blob();
   const url  = URL.createObjectURL(blob);
@@ -135,10 +161,59 @@ function ensureKatex() {
 }
 
 // HTML for one formula; before KaTeX has loaded (or offline) the LaTeX source is shown
+// the rows of a multi-line formula on their baselines (as the PDF draws them), the number on the last
+function formulaRowsHtml(latex, number) {
+  const rows = formulaRows(latex);
+  if (!rows) return '';
+  const part = (tex, cls) => `<td class="${cls}">${tex ? mathHtml(`\\displaystyle ${tex}`) : ''}</td>`;
+  return `<table class="dv-f-rows">${rows.map((row, k) => `<tr><td class="fs"></td>${
+    row.length === 2 ? part(row[0], 'fl') + part(row[1] && `{}${row[1]}`, 'fr') : part(row[0], 'fc')
+  }<td class="fs dv-f-no">${k === rows.length - 1 ? number : ''}</td></tr>`).join('')}</table>`;
+}
+
 function mathHtml(latex, display = false) {
   if (!latex?.trim()) return '';
   if (!window.katex) return `<code class="math-src">${esc(latex)}</code>`;
   return window.katex.renderToString(latex, { displayMode: display, throwOnError: false, strict: 'ignore', output: 'html' });
+}
+
+// A formula of several lines: rows split at \\, a row's parts at & — [[left, right], …] (aligned)
+// or [[row], …]; null for one line. Mirror of backend content.formula_rows: its number stands
+// at the level of the last line
+const ROWS_ENV = /^\\begin\{(aligned|gathered|split|align\*?|gather\*?|multline\*?|eqnarray\*?)\}(?:\[[^\]]*\])?([\s\S]*)\\end\{\1\}$/;
+function splitTop(text, sep) {
+  const parts = []; let depth = 0, start = 0, i = 0;
+  while (i < text.length) {
+    const env = /^\\(begin|end)\{[^{}]*\}/.exec(text.slice(i));
+    if (env) { depth += env[1] === 'begin' ? 1 : -1; i += env[0].length; continue; }
+    if (text.startsWith('\\\\', i)) {
+      i += 2;
+      if (sep === '\\\\' && depth === 0) {
+        parts.push(text.slice(start, i - 2));
+        const space = /^\s*\[[^\]]*\]/.exec(text.slice(i));          // \\[4pt]
+        i = start = i + (space ? space[0].length : 0);
+      }
+      continue;
+    }
+    if (text[i] === '\\') { i += 2; continue; }
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}') depth--;
+    else if (text[i] === '&' && sep === '&' && depth === 0) { parts.push(text.slice(start, i)); start = i + 1; }
+    i++;
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+function formulaRows(latex) {
+  const text = (latex || '').trim();
+  const env = ROWS_ENV.exec(text);
+  const rows = splitTop(env ? env[2] : text, '\\\\').map(r => r.trim()).filter(Boolean);
+  if (rows.length < 2) return null;
+  const cells = rows.map(r => splitTop(r, '&').map(c => c.trim()));
+  if (cells.every(r => r.length === 1)) return cells;
+  // further pairs (alignat) a \quad apart
+  const rest = parts => parts.map((p, k) => k ? (k % 2 ? ' \\quad ' : ' ') + p : p).join('');
+  return cells.map(r => r.length > 1 ? [r[0], rest(r.slice(1))] : ['', r[0]]);
 }
 
 // "$x$" in text: the same rule as the server (\$ is a literal dollar)
@@ -179,12 +254,13 @@ const DOC_UK = {
   goal: 'Мета роботи', introduction: 'Вступ', conclusions: 'Висновки', contents: 'Зміст',
   references: 'Перелік посилань', references_course: 'Перелік джерел посилання',
   abbreviations: 'Скорочення та умовні познаки', appendix: 'Додаток', figure: 'Рисунок', table: 'Таблиця',
-  listing: 'Лістинг', section: 'Розділ', subsection: 'Підрозділ', item: 'Пункт', untitled: 'Без назви',
+  listing: 'Лістинг', section: 'Розділ', subsection: 'Підрозділ', item: 'Пункт', subitem: 'Підпункт', untitled: 'Без назви',
   appendix_letters: APPENDIX_LETTERS,
 };
-const DSTU_LAYOUT = { font_pt: 14, caption_sep: ' – ', h1_upper: true, reference_format: '{n}. {text}' };
-const DEFAULT_STANDARD = { uk: 'dstu', en: 'intl', it: 'it' };
-const DATE_LOCALE = { uk: 'uk-UA', en: 'en-GB', it: 'it-IT' };
+const DSTU_LAYOUT = { font_pt: 14, caption_sep: ' – ', h1_upper: true, appendix_upper: false, reference_format: '{n}. {text}' };
+const DEFAULT_STANDARD = { uk: 'dstu', en: 'intl', it: 'it', sk: 'sk' };
+const STANDARDS = ['dstu', 'it', 'intl', 'sk'];
+const DATE_LOCALE = { uk: 'uk-UA', en: 'en-GB', it: 'it-IT', sk: 'sk-SK' };
 
 // The report's format profile (services/profiles.py): its own copy, or the built-in one of its
 // standard. Until GET /templates has answered there are no presets: the ДСТУ defaults of the CSS.
@@ -192,14 +268,19 @@ function docLocale(doc = {}) {
   const L = DOC_TPL?.locales;
   const lang = DEFAULT_STANDARD[doc.language] ? doc.language : 'uk';
   const own = doc.format_profile?.layout ? doc.format_profile : null;
-  const std = own?.family || (['dstu', 'it', 'intl'].includes(doc.standard) ? doc.standard : DEFAULT_STANDARD[lang]);
+  const std = own?.family || (STANDARDS.includes(doc.standard) ? doc.standard : DEFAULT_STANDARD[lang]);
   const P = own || L?.presets?.[std] || null;
-  const T = L?.text?.[lang] || DOC_UK;
+  const titles = P?.titles?.[lang] || {};   // the profile's own names of the abbreviations and reference lists
+  const T = { ...(L?.text?.[lang] || DOC_UK),
+    ...(titles.abbreviations ? { abbreviations: titles.abbreviations } : {}),
+    ...(titles.references ? { references: titles.references, references_course: titles.references } : {}) };
   const Y = P?.layout || L?.layouts?.[std] || DSTU_LAYOUT;
   const rules = kind => P?.kinds?.[kind] || (kind === 'thesis' && P?.kinds?.course) || P?.kinds?.lab || {};
   return {
     lang, std, T, Y, rules, ua: lang === 'uk' && std === 'dstu',
     up: text => (Y.h1_upper ? String(text).toUpperCase() : String(text)),
+    // «ДОДАТОК А», or «Додаток А» (LayoutSpec.appendix_upper, ДСТУ 3008:2015)
+    appUp: text => (Y.h1_upper && Y.appendix_upper ? String(text).toUpperCase() : String(text)),
     cap: (kind, n, title) => `${T[kind]} ${n}${title ? Y.caption_sep + title : ''}`,
     ref: (n, text) => Y.reference_format.replace('{n}', n).replace('{text}', text),
     // attributes of an A4 sheet: the profile's numbers as CSS variables, its switches as classes
@@ -216,6 +297,7 @@ function docLocale(doc = {}) {
         Y.h3_italic && 'h3-italic', Y.table_caption_align === 'center' && 'tcap-center',
         Y.table_caption_align === 'indent' && 'tcap-indent', !Y.justify && 'text-left',
         Y.formula_where_indent === false && 'where-flush', r.tight_headings && 'tight',
+        !Y.appendix_upper && 'app-plain',
         r.spaced_blocks && 'spaced'].filter(Boolean).join(' ');
       return { style, cls };
     },
@@ -223,13 +305,15 @@ function docLocale(doc = {}) {
 }
 const newItem = withSubs => ({ title: '', blocks: [newTextBlock()], ...(withSubs ? { subsections: [] } : {}) });
 
-// Sections nest three levels deep (1, 1.1, 1.1.1); appendix: true marks ДОДАТОК А, Б, ...
+// Sections nest four levels deep (1, 1.1, 1.1.1, 1.1.1.1 — розділ, підрозділ, пункт, підпункт; the
+// last one is not in ЗМІСТ); appendix: true marks ДОДАТОК А, Б, ...
+const MAX_DEPTH = 4;
 function toEditableSections(raw) {
   const item = (s, depth) => {
     const blocks = itemBlocks(s).map(b => b.type === 'table'
       ? { ...b, rows: (b.rows || []).map(r => [...r]) } : { ...b });
     const out = { title: s.title || '', blocks: blocks.length ? blocks : [newTextBlock()] };
-    if (depth < 3) out.subsections = (s.subsections || []).map(c => item(c, depth + 1));
+    if (depth < MAX_DEPTH) out.subsections = (s.subsections || []).map(c => item(c, depth + 1));
     if (depth === 1 && s.appendix) out.appendix = true;
     if (depth === 1 && s.conclusions) out.conclusions = s.conclusions;
     return out;
@@ -242,11 +326,11 @@ function sectionsPayload(list) {
     .map(b => b.type === 'text' ? { type: 'text', text: b.text || '' }
       : b.type === 'code' ? { type: 'code', code: b.code || '', language: b.language || 'python' }
       : b.type === 'table' ? { type: 'table', caption: b.caption || '', header: b.header ?? 1, rows: b.rows || [] }
-      : { type: 'formula', latex: b.latex || '' })
+      : { type: 'formula', latex: b.latex || '', ...(b.numbered === false ? { numbered: false } : {}) })
     .filter(b => !(b.type === 'text' && !b.text.trim()));
   const item = (s, depth) => ({
     title: s.title, blocks: blocks(s),
-    ...(depth < 3 ? { subsections: (s.subsections || []).map(c => item(c, depth + 1)) } : {}),
+    ...(depth < MAX_DEPTH ? { subsections: (s.subsections || []).map(c => item(c, depth + 1)) } : {}),
     ...(depth === 1 && s.appendix ? { appendix: true } : {}),
     ...(depth === 1 && !s.appendix && (s.conclusions || '').trim() ? { conclusions: s.conclusions } : {}),
   });
@@ -404,7 +488,7 @@ const FIELD_PH = {
   teacher_position: 'посада', work_date: 'дата',
 };
 
-// Datalist of institutions for the formatting standard (Ukrainian or Italian universities);
+// Datalist of institutions for the formatting standard (Ukrainian, Italian or Slovak universities);
 // free text stays allowed
 function institutionOptions(standard = 'dstu') {
   const list = DOC_TPL?.institutions_by_standard?.[standard] ?? (standard === 'dstu' ? DOC_TPL?.institutions : []) ?? [];
@@ -464,7 +548,7 @@ function titlePageHtml(doc, editAttr, editable) {
       if (tpl.words[key]) {
         const of = tpl.words[key].of;
         html += editable && !(of === 'student' && names.length > 1)
-          ? `<button class="dv-gender" data-gender="${of}" title="Натисніть, щоб змінити рід">${esc(word(key))}</button>`
+          ? `<button class="dv-gender" data-gender="${of}" title="${esc(window.i18n?.t?.('Натисніть, щоб змінити рід') ?? 'Натисніть, щоб змінити рід')}">${esc(word(key))}</button>`
           : esc(word(key));
         empty = false;
       } else if (key === 'student' || key === 'students') {
@@ -498,13 +582,20 @@ function titlePageHtml(doc, editAttr, editable) {
     html += esc(text.slice(pos));
     return { html, empty };
   };
-  const visible = (spec, text) => !(spec.optional && /\{\w+\}/.test(text) && fill(text).empty && !editable);
+  // an optional line is dropped when its placeholders are empty; while editing it stays to be filled in,
+  // unless nothing on it is editable here (the study programme comes from the editor form)
+  const editableIn = text => [...text.matchAll(/\{(\w+)\}/g)].some(([, key]) => !(key in computed) && !tpl.words[key]);
+  const visible = (spec, text) => !(spec.optional && /\{\w+\}/.test(text) && fill(text).empty && !(editable && editableIn(text)));
+  // the names field holds paragraphs, and a <p> inside a <p> would split it: such a line is a <div>
+  const para = (html, style = '') => html.includes('dv-names')
+    ? `<div class="dv-p"${style ? ` style="${style}"` : ''}>${html}</div>`
+    : `<p${style ? ` style="${style}"` : ''}>${html}</p>`;
 
   const out = tpl.title_page.map(el => {
     if (el.t === 'line') {
       if (!visible(el, el.text)) return '';
       const style = `text-align:${el.align || 'center'};font-size:${el.size || loc.Y.font_pt}pt;${el.bold ? 'font-weight:bold;' : ''}`;
-      return `<p style="${style}">${fill(el.text).html || '&nbsp;'}</p>`;
+      return para(fill(el.text).html || '&nbsp;', style);
     }
     if (el.t === 'blank') return '<p>&nbsp;</p>'.repeat(el.n);
     if (el.t === 'field') {
@@ -517,7 +608,7 @@ function titlePageHtml(doc, editAttr, editable) {
         const spec = typeof item === 'string' ? { text: item } : item;
         if (!spec.text) return '<p>&nbsp;</p>';
         if (!visible(spec, spec.text)) return '';
-        return `<p>${fill(spec.text).html}</p>`;
+        return para(fill(spec.text).html);
       }).join('');
       return `<div class="dv-sign"><div>${col(el.left)}</div><div>${col(el.right)}</div></div>`;
     }
@@ -539,8 +630,8 @@ function academicYear(workDate) {
 }
 
 /* "Мої дані": defaults for every new report */
-const DOC_LANGUAGE_NAMES = { uk: 'Українська', en: 'English', it: 'Italiano' };
-const DOC_STANDARD_NAMES = { dstu: 'ДСТУ 3008:2015 (Україна)', it: 'Італія (університети)', intl: 'Міжнародне (APA)' };
+const DOC_LANGUAGE_NAMES = { uk: 'Українська', en: 'English', it: 'Italiano', sk: 'Slovenčina' };
+const DOC_STANDARD_NAMES = { dstu: 'ДСТУ 3008:2015 (Україна)', it: 'Італія (університети)', intl: 'Міжнародне (APA)', sk: 'Словаччина (університети)' };
 const PROFILE_FIELDS = ['level', 'language', 'standard', 'ministry', 'institution', 'city', 'faculty', 'department', 'group', 'student_name', 'student_gender'];
 let profileCache = null;
 
@@ -577,9 +668,9 @@ async function openProfileModal() {
         </div>
         <div class="form-row">
           <div class="form-group"><label>Мова документів</label>
-            <select name="language">${['uk', 'en', 'it'].map(l => `<option value="${l}" ${l === pfLang ? 'selected' : ''}>${DOC_LANGUAGE_NAMES[l]}</option>`).join('')}</select></div>
+            <select name="language">${Object.keys(DOC_LANGUAGE_NAMES).map(l => `<option value="${l}" ${l === pfLang ? 'selected' : ''}>${DOC_LANGUAGE_NAMES[l]}</option>`).join('')}</select></div>
           <div class="form-group"><label>Оформлення</label>
-            <select name="standard">${['dstu', 'it', 'intl'].map(s => `<option value="${s}" ${s === pfStd ? 'selected' : ''}>${DOC_STANDARD_NAMES[s]}</option>`).join('')}</select></div>
+            <select name="standard">${STANDARDS.map(s => `<option value="${s}" ${s === pfStd ? 'selected' : ''}>${DOC_STANDARD_NAMES[s]}</option>`).join('')}</select></div>
         </div>
         <div class="form-group"><label>Назва закладу</label>
           <input name="institution" list="pf-institutions" value="${esc(p.institution || '')}" placeholder="Харківський національний університет радіоелектроніки">
@@ -659,27 +750,64 @@ async function openProfileModal() {
    PAGE: AUTH  (index.html)
 ═══════════════════════════════════════════════════════ */
 function initAuth() {
-  if (auth.token()) { window.location.href = 'dashboard.html'; return; }
+  // Links from the letters: auth.html#reset=<token> (new password), auth.html#verify=<token>.
+  // The token is after # so it never reaches server logs; it leaves the address bar at once.
+  const link = new URLSearchParams(location.hash.slice(1));
+  const resetToken = link.get('reset'), verifyToken = link.get('verify');
+  if (resetToken || verifyToken) history.replaceState(null, '', location.pathname + location.search);
+  else if (auth.token()) { window.location.href = 'dashboard.html'; return; }
+  // a link pasted into this same tab only changes the part after #: start over with it
+  window.addEventListener('hashchange', () => { if (/^#(reset|verify)=/.test(location.hash)) location.reload(); });
 
   // відкрити таб реєстрації якщо прийшли з лендінгу з ?tab=register
   const startTab = new URLSearchParams(window.location.search).get('tab');
+  if (new URLSearchParams(window.location.search).get('ended')) {
+    toast('Сесія завершилась — увійдіть знову');
+    history.replaceState(null, '', location.pathname + '?tab=login');
+  }
 
   const tabs        = document.querySelectorAll('.tab-btn');
   const loginForm   = document.getElementById('form-login');
   const regForm     = document.getElementById('form-register');
-
-  if (startTab === 'register') {
-    tabs.forEach(t => t.classList.toggle('active', t.dataset.tab === 'register'));
-    loginForm.classList.add('hidden');
-    regForm.classList.remove('hidden');
-  }
+  const forgotForm  = document.getElementById('form-forgot');
+  const resetForm   = document.getElementById('form-reset');
+  const verifyBox   = document.getElementById('verify-box');
+  const panels = { login: loginForm, register: regForm, forgot: forgotForm, reset: resetForm, verify: verifyBox };
+  const titles = {
+    forgot: ['Відновлення пароля', 'Надішлемо посилання на вашу пошту'],
+    reset:  ['Новий пароль', 'Останній крок — і ви знову в акаунті'],
+    verify: ['Підтвердження пошти', ''],
+  };
+  const h1 = document.querySelector('.auth-card h1'), sub = document.querySelector('.auth-card .auth-sub');
+  const startTitle = [h1.textContent, sub.textContent];
 
   const showTab = name => {
     tabs.forEach(x => x.classList.toggle('active', x.dataset.tab === name));
-    loginForm.classList.toggle('hidden', name !== 'login');
-    regForm.classList.toggle('hidden', name === 'login');
+    Object.entries(panels).forEach(([key, el]) => el?.classList.toggle('hidden', key !== name));
+    document.querySelector('.auth-tabs').classList.toggle('hidden', !!titles[name]);
+    const [title, subtitle] = titles[name] || startTitle;
+    h1.textContent = title;
+    sub.textContent = subtitle;
+    sub.classList.toggle('hidden', !subtitle);
   };
   tabs.forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
+  if (startTab === 'register') showTab('register');
+
+  const toForgot = ev => {
+    ev?.preventDefault();
+    const typed = [document.getElementById('login-email').value, document.getElementById('reg-email').value]
+      .map(v => v.trim()).find(v => v.includes('@'));
+    if (typed) document.getElementById('forgot-email').value = typed;
+    document.getElementById('forgot-err').classList.add('hidden');
+    document.getElementById('forgot-ok').classList.add('hidden');
+    showTab('forgot');
+    document.getElementById('forgot-email').focus();
+  };
+  document.getElementById('to-forgot')?.addEventListener('click', toForgot);
+  document.querySelectorAll('[data-back-login]').forEach(a => a.addEventListener('click', ev => {
+    ev.preventDefault();
+    showTab('login');
+  }));
 
   // Server messages -> what a person can act on
   const explain = msg => {
@@ -716,8 +844,11 @@ function initAuth() {
       window.location.href = 'dashboard.html';
     } catch (ex) {
       const unknown = /Неправильна пошта|Invalid credentials/.test(ex.message);
+      const locked = /Забагато невдалих/.test(ex.message);
       showError(err, esc(explain(ex.message)) + (unknown
-        ? ' <br>Ще немає акаунта? <a href="#" data-to-register>Зареєструйтесь</a> — це хвилина.' : ''));
+        ? ' <br>Ще немає акаунта? <a href="#" data-to-register>Зареєструйтесь</a> — це хвилина.' : '')
+        + (unknown || locked ? '<br><a href="#" data-to-forgot>Забули пароль?</a>' : ''));
+      err.querySelector('[data-to-forgot]')?.addEventListener('click', toForgot);
       err.querySelector('[data-to-register]')?.addEventListener('click', ev => {
         ev.preventDefault();
         document.getElementById('reg-email').value = document.getElementById('login-email').value;
@@ -738,13 +869,18 @@ function initAuth() {
       const data = await req('POST', '/auth/register', {
         email:    document.getElementById('reg-email').value.trim(),
         password: document.getElementById('reg-pass').value,
+        lang:     window.i18n?.lang,
       });
       auth.setToken(data.access_token);
       auth.setUser(data.user);
       window.location.href = 'dashboard.html';
     } catch (ex) {
       const exists = /вже існує|already exists/.test(ex.message);
-      showError(err, esc(explain(ex.message)) + (exists ? ' <a href="#" data-to-login>Перейти до входу</a>' : ''));
+      // The address may have been taken by someone else: "Забули пароль?" sends the link to
+      // the real owner, and opening it gives them the account
+      showError(err, esc(explain(ex.message)) + (exists
+        ? ' <a href="#" data-to-login>Перейти до входу</a><br><a href="#" data-to-forgot>Забули пароль?</a>' : ''));
+      err.querySelector('[data-to-forgot]')?.addEventListener('click', toForgot);
       err.querySelector('[data-to-login]')?.addEventListener('click', ev => {
         ev.preventDefault();
         document.getElementById('login-email').value = document.getElementById('reg-email').value;
@@ -754,6 +890,93 @@ function initAuth() {
       setLoading(btn, false);
     }
   });
+
+  forgotForm?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = forgotForm.querySelector('[type=submit]');
+    const err = document.getElementById('forgot-err'), ok = document.getElementById('forgot-ok');
+    err.classList.add('hidden'); ok.classList.add('hidden');
+    setLoading(btn, true);
+    try {
+      const data = await req('POST', '/auth/password/forgot', {
+        email: document.getElementById('forgot-email').value.trim(),
+        lang:  window.i18n?.lang,
+      });
+      ok.textContent = `${data.detail}. Лист приходить за хвилину-дві; якщо його немає, перевірте папку «Спам».`;
+      ok.classList.remove('hidden');
+    } catch (ex) {
+      showError(err, esc(explain(ex.message)));
+    }
+    setLoading(btn, false);
+  });
+
+  const resetPass = document.getElementById('reset-pass');
+  resetPass?.addEventListener('input', () => resetPass.setCustomValidity(
+    resetPass.validity.tooShort ? `Пароль закороткий: ${resetPass.value.length} з 8 символів` : ''));
+  resetForm?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = resetForm.querySelector('[type=submit]');
+    const err = document.getElementById('reset-err');
+    err.classList.add('hidden');
+    setLoading(btn, true);
+    try {
+      const data = await req('POST', '/auth/password/reset', { token: resetToken, password: resetPass.value });
+      auth.setToken(data.access_token);
+      auth.setUser(data.user);
+      window.location.href = 'dashboard.html';
+    } catch (ex) {
+      const stale = /недійсне|застаріло/.test(ex.message);
+      showError(err, esc(explain(ex.message)) + (stale ? '<br><a href="#" data-to-forgot>Надіслати нове посилання</a>' : ''));
+      err.querySelector('[data-to-forgot]')?.addEventListener('click', toForgot);
+      setLoading(btn, false);
+    }
+  });
+
+  if (resetToken) {
+    showTab('reset');
+    resetPass.focus();
+  } else if (verifyToken) {
+    showTab('verify');
+    const msg = document.getElementById('verify-msg');
+    msg.textContent = 'Перевіряємо посилання…';
+    req('POST', '/auth/email/verify', { token: verifyToken }).then(() => {
+      msg.textContent = 'Пошту підтверджено. Дякуємо!';
+      const user = auth.user();
+      if (auth.token() && user) auth.setUser({ ...user, email_verified: true });
+      document.getElementById(auth.token() ? 'verify-go' : 'verify-login').classList.remove('hidden');
+    }).catch(ex => {
+      msg.className = 'error-box';
+      msg.textContent = explain(ex.message);
+      document.getElementById(auth.token() ? 'verify-go' : 'verify-login').classList.remove('hidden');
+    });
+  }
+}
+
+/* "Підтвердьте пошту": until the address is verified (and only when the site can send letters) */
+async function showVerifyBanner() {
+  let me;
+  try { me = await req('GET', '/auth/me'); } catch { return; }
+  if (!me) return;
+  auth.setUser({ ...(auth.user() || {}), ...me });
+  if (me.email_verified || !me.mail_enabled) return;
+  const box = document.createElement('div');
+  box.className = 'verify-banner';
+  box.innerHTML = `<span>Підтвердьте пошту ${esc(me.email)}: відкрийте посилання з листа від MLGR. Так ніхто інший не скористається вашою адресою.</span>
+    <button type="button" class="btn btn-secondary btn-sm">Надіслати лист ще раз</button>`;
+  const text = box.querySelector('span'), btn = box.querySelector('button');
+  btn.addEventListener('click', async () => {
+    setLoading(btn, true);
+    try {
+      const res = await req('POST', '/auth/email/resend', { lang: window.i18n?.lang });
+      if (res.email_verified) { box.remove(); return; }
+      text.textContent = `Лист надіслано на ${me.email}. Якщо його немає за кілька хвилин, перевірте папку «Спам».`;
+      btn.remove();
+    } catch (ex) {
+      text.textContent = /Too Many|Rate limit|exceeded/i.test(ex.message) ? 'Забагато спроб. Зачекайте хвилину й спробуйте ще раз.' : ex.message;
+      setLoading(btn, false);
+    }
+  });
+  document.querySelector('main.main')?.prepend(box);
 }
 
 /* ═══════════════════════════════════════════════════════
@@ -766,6 +989,7 @@ let activeDisc   = null;      // null = all, string = filtered by discipline
 async function initDashboard() {
   auth.guard();
   fillSidebar();
+  showVerifyBanner();
 
   ['btn-new', 'nav-new'].forEach(id => document.getElementById(id)?.addEventListener('click', e => {
     e.preventDefault();
@@ -1037,8 +1261,8 @@ async function downloadDocx(id) {
 let reportId     = null;
 let reportKind   = 'lab';                       // 'lab' | 'essay' (реферат)
 let reportLevel  = 'university';                // 'university' (also college) | 'school'
-let reportLanguage = 'uk';                      // document language: 'uk' | 'en' | 'it'
-let reportStandard = 'dstu';                    // formatting: 'dstu' | 'it' (Italia) | 'intl' (APA-like)
+let reportLanguage = 'uk';                      // document language: 'uk' | 'en' | 'it' | 'sk'
+let reportStandard = 'dstu';                    // formatting: 'dstu' | 'it' (Italia) | 'intl' (APA-like) | 'sk' (Slovensko)
 let reportProfileId = null;                     // the user's own format profile the report is laid out by
 let reportFormat = null;                        // its copy (format_profile); null: the built-in one of the standard
 let ownProfiles = [];                           // GET /profiles: the user's own
@@ -1106,6 +1330,7 @@ async function initEditor() {
     document.getElementById(id)?.addEventListener('click', addSection));
   document.getElementById('btn-save')?.addEventListener('click', () => saveReport());
   document.getElementById('btn-conclusion')?.addEventListener('click', streamConclusion);
+  document.getElementById('btn-check')?.addEventListener('click', runTextCheck);
   document.getElementById('btn-generate')?.addEventListener('click', generateDocx);
   document.getElementById('btn-preview')?.addEventListener('click', previewReport);
   document.getElementById('btn-tex')?.addEventListener('click', downloadTex);
@@ -1206,7 +1431,7 @@ function ministryFor(language) {
 // Document language and formatting standard; the form shows only what that standard uses
 function setDocLocale(language, standard, { quiet = false } = {}) {
   reportLanguage = DEFAULT_STANDARD[language] ? language : 'uk';
-  reportStandard = ['dstu', 'it', 'intl'].includes(standard) ? standard : DEFAULT_STANDARD[reportLanguage];
+  reportStandard = STANDARDS.includes(standard) ? standard : DEFAULT_STANDARD[reportLanguage];
   const lang = document.getElementById('f-language');
   const std = document.getElementById('f-standard');
   if (lang) lang.value = reportLanguage;
@@ -1308,6 +1533,13 @@ const FMT_FIELDS = [
   ['layout.toc_upper', 'Зміст повторює великі літери заголовків', 'bool'],
   ['layout.formula_where_indent', 'Рядок «де …» під формулою з абзацного відступу', 'bool'],
   ['layout.hyphenation', 'Переноси слів (LaTeX)', 'bool'],
+  ['layout.appendix_upper', 'Слово «ДОДАТОК» великими літерами (інакше «Додаток А»)', 'bool'],
+  ['layout.keywords_sorted', 'Ключові слова реферату за абеткою', 'bool'],
+];
+// the profile's own names of structural elements, for documents in the report's language (ProfileData.titles)
+const FMT_TITLE_FIELDS = [
+  ['abbreviations', 'Своя назва переліку скорочень'],
+  ['references', 'Своя назва переліку джерел'],
 ];
 const FMT_KIND_FIELDS = [
   ['local_numbering', 'Рисунки й таблиці нумеруються в межах розділу (2.1)', 'bool'],
@@ -1318,6 +1550,8 @@ const FMT_KIND_FIELDS = [
   ['tight_headings', 'Без порожніх рядків між двома заголовками поспіль', 'bool'],
   ['spaced_blocks', 'Порожній рядок до і після рисунків, формул, таблиць', 'bool'],
   ['numbers_from_body', 'Номери сторінок лише після змісту', 'bool'],
+  ['numbers_start', 'Якщо так — перша сторінка з номером', 'sel', [['body', 'після змісту'], ['contents', 'зміст'], ['abstract', 'реферат (кваліфікаційна)']]],
+  ['abstract_english', 'Кваліфікаційна: реферат і англійською (ABSTRACT)', 'bool'],
   ['always_references', 'Перелік джерел обов’язковий', 'bool'],
   ['right_margin_mm', 'Своє праве поле, мм', 'opt', [5, 60, 0.5]],
   ['page_number_pt', 'Свій кегль номера сторінки, pt', 'opt', [8, 20, 1]],
@@ -1326,8 +1560,11 @@ const FMT_KIND_FIELDS = [
 // what MLGR does about each instruction of a methodology (services/profiles.py, Instruction)
 const FMT_STATUS = {
   applied: 'Виконується автоматично', check: 'Перевіряється', planned: 'Заплановано',
-  student: 'Залежить від вас', manual: 'Зробіть вручну', info: 'Довідка',
+  yours: 'Робите ви', info: 'Довідка',
 };
+// "student" (depends on what you write) and "manual" (by hand in Word) are one group for the student:
+// the model tells them apart differently from reading to reading; the hint under each says which
+const statusGroup = st => (st === 'student' || st === 'manual' ? 'yours' : st);
 
 /* ── an uploaded methodology: the model reads all of it, part by part (methodology_import.py) ── */
 let importPoll = null;
@@ -1335,7 +1572,7 @@ let importPoll = null;
 async function uploadMethodology(file) {
   const fd = new FormData();
   fd.append('file', file);
-  const res = await fetch(`${API_URL}/profiles/imports`, {
+  const res = await apiFetch(`${API_URL}/profiles/imports`, {
     method: 'POST', headers: { Authorization: `Bearer ${auth.token()}` }, body: fd,
   });
   const body = await res.json().catch(() => ({}));
@@ -1385,7 +1622,7 @@ async function openImportDialog() {
     const name = `<p class="imp-file" translate="no">${esc(job.filename || 'методичка')}${job.pages ? ` · ${job.pages} с.` : ''}</p>`;
     if (job.status === 'done') {
       const list = job.profile?.source?.instructions || [];
-      const count = st => list.filter(i => i.status === st).length;
+      const count = st => list.filter(i => statusGroup(i.status) === st).length;
       body.innerHTML = `${name}
         <p class="imp-title" translate="no">${esc(job.title || '')}</p>
         <p class="fmt-note">Прочитано${job.profile?.source?.sentences ? ` речень: ${job.profile.source.sentences}` : ''}. Вказівок: ${list.length}.</p>
@@ -1470,7 +1707,8 @@ function watchImport(job) {
       : (now.error || 'Не вдалося прочитати методичку'), now.status === 'done' ? 'ok' : 'err');
   }, 10000);
 }
-const FMT_FAMILIES = [['dstu', 'ДСТУ 3008:2015 (Україна)'], ['it', 'Італія (університети)'], ['intl', 'Міжнародне (APA)']];
+const FMT_FAMILIES = [['dstu', 'ДСТУ 3008:2015 (Україна)'], ['it', 'Італія (університети)'], ['intl', 'Міжнародне (APA)'],
+                      ['sk', 'Словаччина (університети)']];
 
 // The methodology a profile was made from: every instruction and what MLGR does about it.
 // Its text stays as written (translate="no").
@@ -1478,7 +1716,7 @@ const FMT_FAMILIES = [['dstu', 'ДСТУ 3008:2015 (Україна)'], ['it', '�
 function sourceBlock(source, skippedUrl = '') {
   const list = source?.instructions || [];
   if (!list.length) return '';
-  const count = st => list.filter(i => i.status === st).length;
+  const count = st => list.filter(i => statusGroup(i.status) === st).length;
   const chips = Object.keys(FMT_STATUS).filter(count)
     .map(st => `<button type="button" class="fmt-chip st-${st}" data-st="${st}">${esc(FMT_STATUS[st])} · ${count(st)}</button>`).join('');
   const sections = [];
@@ -1493,7 +1731,7 @@ function sourceBlock(source, skippedUrl = '') {
       <div class="fmt-chips"><button type="button" class="fmt-chip on" data-st="">Усі · ${list.length}</button>${chips}</div>
       <details><summary>Показати вказівки</summary>
         <div class="fmt-ins">${sections.map(s => `<p class="fmt-sec" translate="no">${esc(s.name)}</p><ul>${s.items.map(i => `
-          <li data-status="${i.status}"><span class="fmt-chip st-${i.status}">${esc(FMT_STATUS[i.status])}</span>
+          <li data-status="${statusGroup(i.status)}"><span class="fmt-chip st-${statusGroup(i.status)}">${esc(FMT_STATUS[statusGroup(i.status)])}</span>
             <div><b translate="no">${esc(i.id)}</b> <span translate="no">${esc(i.text)}</span>${i.how ? `<small translate="no">${esc(i.how)}</small>` : ''}</div></li>`).join('')}</ul>`).join('')}
         </div></details>
       ${source.sentences ? `<p class="fmt-note">Прочитано речень: ${source.sentences}. Не вказівки (заголовки, зміст, приклади): ${source.skipped}.</p>` : ''}
@@ -1542,6 +1780,11 @@ async function openFormatEditor(opts = {}) {
   const before = { id: reportProfileId, format: reportFormat, standard: reportStandard };
   let kind = KIND_TEXT[reportKind] ? reportKind : 'lab';
   if (!draft.kinds.thesis && draft.kinds.course) draft.kinds.thesis = { ...draft.kinds.course };
+  // own titles for documents in this language; the standard's words as the hint
+  const titleLang = DEFAULT_STANDARD[reportLanguage] ? reportLanguage : 'uk';
+  draft.titles = draft.titles || {};
+  draft.titles[titleLang] = draft.titles[titleLang] || {};
+  const stdWords = presets && DOC_TPL?.locales?.text?.[titleLang] || {};
 
   const input = (path, label, type, opt, value) => {
     const id = `fmt-${path.replace(/\./g, '-')}`;
@@ -1550,6 +1793,9 @@ async function openFormatEditor(opts = {}) {
     }
     const control = type === 'sel'
       ? `<select id="${id}" data-path="${path}">${opt.map(([v, t]) => `<option value="${esc(v)}" ${v === (value ?? '') ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`
+      : type === 'text'
+      // the words of the document's language (the standard's ones as the hint): not the interface's
+      ? `<input id="${id}" type="text" data-path="${path}" maxlength="200" value="${esc(value ?? '')}" placeholder="${esc(opt || '')}" translate="no">`
       : `<input id="${id}" type="number" data-path="${path}" data-type="${type}" min="${opt[0]}" max="${opt[1]}" step="${opt[2]}" value="${value ?? ''}" ${type === 'opt' ? 'placeholder="як для сторінки"' : ''}>`;
     return `<div class="form-group"><label for="${id}">${label}</label>${control}</div>`;
   };
@@ -1576,7 +1822,7 @@ async function openFormatEditor(opts = {}) {
         <button type="button" class="pv-icon-btn" data-close title="Закрити">${ICONS.x}</button></div>
       <div class="panel-body">
         ${opts.quickOf
-          ? '<p class="fmt-notice">Швидкий результат, без моделі: за правилами розпізнано основні налаштування (поля, шрифт, інтервали, відступи, номери сторінок, заголовки). Решта речень, схожих на вимоги, — у списку зі статусом «Зробіть вручну»: перегляньте їх. Модель тим часом читає далі; коли закінчить, її повніший результат буде у «Методичка».</p>'
+          ? '<p class="fmt-notice">Швидкий результат, без моделі: за правилами розпізнано основні налаштування (поля, шрифт, інтервали, відступи, номери сторінок, заголовки). Решта речень, схожих на вимоги, — у списку зі статусом «Робите ви»: перегляньте їх. Модель тим часом читає далі; коли закінчить, її повніший результат буде у «Методичка».</p>'
           : opts.draft
           ? '<p class="fmt-notice">Модель прочитала методичку й склала профіль. Перевірте налаштування і список вказівок: документ праворуч уже оформлений за ними. Модель могла помилитися — виправте, що потрібно, і збережіть.</p>'
           : '<p class="fmt-note">Налаштуйте оформлення під свою методичку. Документ праворуч змінюється одразу; збережений профіль можна обирати для інших робіт.</p>'}
@@ -1589,6 +1835,9 @@ async function openFormatEditor(opts = {}) {
         ${sourceBlock(draft.source, opts.importId ? `/profiles/imports/${opts.importId}/skipped`
           : opts.quickOf ? `/profiles/imports/${opts.quickOf}/quick/skipped` : editing ? `/profiles/${editing.id}/skipped` : '')}
         ${fields(FMT_FIELDS)}
+        <p class="fmt-group">Назви елементів</p>
+        <div class="fmt-grid">${FMT_TITLE_FIELDS.map(([k, label]) => input(`titles.${titleLang}.${k}`, label, 'text',
+          k === 'references' ? `${stdWords.references || ''} / ${stdWords.references_course || ''}` : stdWords[k], draft.titles[titleLang][k])).join('')}</div>
         <p class="fmt-group">Правила для типу роботи</p>
         <div class="seg" id="fmt-kind">${Object.keys(KIND_TEXT).map(k => `<button type="button" data-k="${k}" class="${k === kind ? 'on' : ''}">${esc(KIND_TEXT[k].heading)}</button>`).join('')}</div>
         <div id="fmt-kind-fields">${kindBlock()}</div>
@@ -1621,6 +1870,7 @@ async function openFormatEditor(opts = {}) {
     let value;
     if (el.type === 'checkbox') value = el.checked;
     else if (el.type === 'number') value = el.value === '' ? (el.dataset.type === 'opt' ? null : undefined) : Number(el.value);
+    else if (el.type === 'text') value = el.value;      // an own title; empty: the standard's
     else value = el.value === '' ? null : el.value;    // a select's "as usual"
     if (value === undefined) return;
     pathSet(draft, el.dataset.path, value);
@@ -1898,18 +2148,19 @@ const pathMaps = {
     if (q[d - 1] > t[d - 1]) q[d - 1] -= 1;
     return q.join('.');
   },
+  // deeper parts of a path (1.0.2.3) are kept as they are
   removeSection: i => p => {
     if (p === 'u') return p;
-    const [a, b] = p.split('.').map(Number);
+    const [a, ...rest] = p.split('.').map(Number);
     if (a === i) return null;
-    return a > i ? [a - 1, b].filter(x => x !== undefined).join('.') : p;
+    return a > i ? [a - 1, ...rest].join('.') : p;
   },
   removeSubsection: (i, j) => p => {
     if (p === 'u') return p;
-    const [a, b] = p.split('.').map(Number);
+    const [a, b, ...rest] = p.split('.').map(Number);
     if (a !== i || b === undefined) return p;
     if (b === j) return null;
-    return b > j ? `${a}.${b - 1}` : p;
+    return b > j ? [a, b - 1, ...rest].join('.') : p;
   },
   swapSections: (i, k) => p => {
     if (p === 'u') return p;
@@ -2068,7 +2319,7 @@ function addChild(path) {
   const item = blockAt(path);
   const depth = String(path).split('.').length;
   item.subsections = item.subsections || [];
-  item.subsections.push(newItem(depth < 2));
+  item.subsections.push(newItem(depth + 1 < MAX_DEPTH));
   renderSections();
   focusItem(`${path}.${item.subsections.length - 1}`);
 }
@@ -2139,7 +2390,8 @@ function blockCardHtml(path, k, b, total, no) {
         <div class="formula-row">
           <textarea class="formula-src" rows="1" spellcheck="false" data-f="latex"
                     placeholder="\\frac{1}{n}\\sum_{i=1}^{n} x_i">${esc(b.latex)}</textarea>
-          <span class="formula-no">(${no})</span>
+          <button type="button" class="formula-no ${no ? '' : 'off'}" data-bact="numbered"
+                  title="${no ? 'Прибрати номер: на формулу немає посилання в тексті' : 'Пронумерувати формулу'}">${no ? `(${no})` : 'без номера'}</button>
         </div>
         <div class="snippets">
           ${MATH_SNIPPETS.map(([label], n) => `<button type="button" class="snip" data-snip="${n}" title="${esc(MATH_SNIPPETS[n][1])}">${esc(label)}</button>`).join('')}
@@ -2160,7 +2412,7 @@ function itemBodyHtml(path, item, ctx) {
   const id = String(path).replaceAll('.', '-');
   const blocks = item.blocks.map((b, k) => {
     let no = '';
-    if (b.type === 'formula') no = `${ctx.label}.${++ctx.f}`;
+    if (b.type === 'formula' && b.numbered !== false) no = `${ctx.label}.${++ctx.f}`;
     if (b.type === 'table') no = ctx.local ? `${ctx.label}.${++ctx.t.n}` : String(++ctx.t.n);
     return blockCardHtml(path, k, b, item.blocks.length, no);
   }).join('');
@@ -2179,20 +2431,28 @@ function itemBodyHtml(path, item, ctx) {
             ${ICONS.image} Перетягніть зображення або натисніть, щоб вибрати
           </div>
           <input type="file" id="fu-${id}" accept="image/*" multiple style="display:none" data-file-input="${path}">
+          ${!String(path).includes('.') && sections[Number(path)]?.appendix ? `
+          <div class="doc-row">
+            <button type="button" class="btn btn-ghost btn-sm" data-doc-upload="${path}"
+                    title="Документ із самостійним значенням: його сторінки підуть після аркуша «Додаток» і продовжать нумерацію">
+              ${ICONS.file} Вставити PDF-документ</button>
+            <span class="text-sm text-muted">Сторінки документа стануть окремими сторінками додатка, з номерами</span>
+            <input type="file" id="fd-${id}" accept="application/pdf,.pdf" style="display:none" data-doc-input="${path}">
+          </div>` : ''}
           <div class="img-grid" id="imgs-${id}"></div>
         </div>`;
 }
 
-const CHILD_NAME = { 1: 'Підрозділ', 2: 'Пункт' };
+const CHILD_NAME = { 1: 'Підрозділ', 2: 'Пункт', 3: 'Підпункт' };
 
 function itemHtml(path, item, depth, label, ctx) {
   const id = path.replaceAll('.', '-');
   const ph = depth === 1 ? (item.appendix ? 'Назва додатка...' : 'Назва розділу...')
-    : depth === 2 ? 'Назва підрозділу...' : 'Назва пункту...';
-  const kids = depth < 3
+    : depth === 2 ? 'Назва підрозділу...' : depth === 3 ? 'Назва пункту...' : 'Назва підпункту...';
+  const kids = depth < MAX_DEPTH
     ? (item.subsections || []).map((sub, k) => itemHtml(`${path}.${k}`, sub, depth + 1, `${label}.${k + 1}`, ctx)).join('')
     : '';
-  const addKid = depth < 3
+  const addKid = depth < MAX_DEPTH
     ? `<div><button class="btn btn-ghost btn-sm" data-add-child="${path}">${ICONS.plus} ${CHILD_NAME[depth]} ${label}.${(item.subsections || []).length + 1}</button></div>`
     : '';
   return `
@@ -2350,6 +2610,12 @@ function onBlocksClick(e) {
     });
     return;
   }
+  if (act === 'numbered') {        // methodology: only the formulas referred to in the text are numbered
+    if (block.numbered === false) delete block.numbered; else block.numbered = false;
+    renderSections();
+    if (reportId) saveReport({ quiet: true });
+    return;
+  }
   if (act === 'del') {
     if (blockFilled(block) && !confirm(`Видалити блок «${BLOCK_LABEL[block.type]}»?`)) return;
     item.blocks.splice(k, 1);
@@ -2409,7 +2675,7 @@ function renderOutline() {
 
 // every section / subsection / point, in document order
 function allItems(list = sections, depth = 1) {
-  return list.flatMap(s => [s, ...(depth < 3 ? allItems(s.subsections || [], depth + 1) : [])]);
+  return list.flatMap(s => [s, ...(depth < MAX_DEPTH ? allItems(s.subsections || [], depth + 1) : [])]);
 }
 
 function updateReadiness() {
@@ -2462,12 +2728,145 @@ function updateReadiness() {
   });
 }
 
+/* ═════════ text checker (backend services/text_check.py) ═════════ */
+// The saved report is checked on the server: numbers and units, signs, lists, headings, references to
+// figures, tables, formulas and sources. Each finding says where it is ("0.1#2": the 3rd block of
+// subsection 1.2 as saved, "introduction", "bibliography#3", "conclusions:0") and the words around it.
+const CHECK_FIELDS = { goal: ['f-goal', 'Мета'], introduction: ['f-intro', 'Вступ'], conclusion: ['ai-output', 'Висновки'],
+                       abbreviations: ['m-abbreviations', 'Скорочення'], abstract: ['m-abstract', 'Реферат (анотація)'] };
+
+async function runTextCheck() {
+  const btn = document.getElementById('btn-check');
+  if (!(await saveReport({ quiet: true }))) return;     // the server checks what is saved
+  setLoading(btn, true);
+  try {
+    renderCheck(await req('GET', `/reports/${reportId}/check`));
+  } catch (ex) { toast(ex.message, 'err'); }
+  finally { setLoading(btn, false); }
+}
+
+// [words of the interface, the student's own title]
+function checkWhere(at) {
+  const [place, k] = String(at).split('#');
+  if (CHECK_FIELDS[place]) return [CHECK_FIELDS[place][1], ''];
+  if (place === 'bibliography') return [`Перелік джерел, ${Number(k) + 1}`, ''];
+  if (place.startsWith('conclusions:')) return [`Висновки до розділу ${labelOf(place.split(':')[1])}`, ''];
+  const item = blockAt(place);
+  if (!item) return ['', ''];
+  const label = labelOf(place);
+  const head = sections[Number(place.split('.')[0])]?.appendix && !place.includes('.') ? `Додаток ${label}` : label;
+  return [head, (item.title || '').trim()];
+}
+
+function renderCheck(r) {
+  const box = document.getElementById('check-result');
+  const issues = r.issues || [];
+  const titles = Object.fromEntries((r.rules || []).map(x => [x.key, x.title]));
+  const clean = (r.rules || []).filter(x => !x.count).map(x => x.title);
+  const groups = {};
+  issues.forEach((it, n) => (groups[it.rule] ||= []).push([it, n]));
+  const item = ([it, n]) => {
+    const [a, b] = it.mark || [0, 0];
+    const ex = it.excerpt
+      ? `<span class="chk-ex" translate="no">${esc(it.excerpt.slice(0, a))}<mark>${esc(it.excerpt.slice(a, b))}</mark>${esc(it.excerpt.slice(b))}</span>` : '';
+    const [where, title] = checkWhere(it.at);
+    return `<button type="button" class="chk-item" data-n="${n}">
+      <span class="chk-where"><span>${esc(where)}</span> <span translate="no">${esc(title)}</span></span>${ex}<span class="chk-msg">${esc(it.message)}</span></button>`;
+  };
+  box.innerHTML = (issues.length
+    ? `<p class="chk-total">Знайдено місць: ${issues.length}</p>` + Object.entries(groups).map(([rule, list], g) => `
+      <details class="chk-group" ${g === 0 || Object.keys(groups).length < 4 ? 'open' : ''}>
+        <summary><span>${esc(titles[rule] || rule)}</span><span class="badge">${list.length}</span></summary>
+        ${list.map(item).join('')}
+      </details>`).join('')
+    : '<p class="chk-total ready-ok">Зауважень немає — усе, що перевіряється, оформлено правильно.</p>')
+    + (clean.length && issues.length
+      ? `<p class="text-sm text-muted chk-clean"><span>Без зауважень:</span> ${clean.map(t => `<span>${esc(t)}</span>`).join(', ')}</p>` : '')
+    + '<p class="text-sm text-muted">Змінили текст — натисніть «Перевірити» ще раз.</p>';
+  box.querySelectorAll('.chk-item').forEach(b => b.onclick = () => goToFinding(issues[Number(b.dataset.n)]));
+}
+
+// selects `mark` inside a textarea, near `excerpt` when it is there (the same words may be in it twice)
+function selectInTextarea(ta, finding) {
+  const [a, b] = finding.mark || [0, 0];
+  const marked = (finding.excerpt || '').slice(a, b);
+  const core = (finding.excerpt || '').replace(/^…|…$/g, '');
+  let at = core ? ta.value.indexOf(core) : -1;
+  let start = -1;
+  if (at !== -1) start = ta.value.indexOf(marked, at);
+  if (start === -1 && marked) start = ta.value.indexOf(marked);
+  ta.focus({ preventScroll: true });
+  if (start !== -1) ta.setSelectionRange(start, start + marked.length);
+  return start !== -1;
+}
+
+function flash(el) {
+  el.classList.remove('chk-flash');
+  void el.offsetWidth;
+  el.classList.add('chk-flash');
+}
+
+function goToFinding(finding) {
+  const [place, k] = String(finding.at).split('#');
+  if (editorMode === 'latex') {
+    const ta = document.getElementById('tex-src');
+    const field = CHECK_FIELDS[place] && document.getElementById(CHECK_FIELDS[place][0]);
+    if (field && !field.closest('.hidden') && field.offsetParent) {      // fields kept outside the source
+      field.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      selectInTextarea(field, finding);
+      return;
+    }
+    if (ta && selectInTextarea(ta, finding)) {
+      const line = ta.value.slice(0, ta.selectionStart).split('\n').length;
+      const lh = parseFloat(getComputedStyle(ta).lineHeight) || 20;
+      window.scrollTo({ top: ta.getBoundingClientRect().top + window.scrollY + line * lh - 160, behavior: 'smooth' });
+    } else if (/^\d/.test(place)) {
+      const [i, j] = place.split('.').map(Number);
+      jumpToTexHeading(i, Number.isInteger(j) ? j : null);
+    }
+    return;
+  }
+  let el = null;
+  if (CHECK_FIELDS[place]) el = document.getElementById(CHECK_FIELDS[place][0]);
+  else if (place === 'bibliography') el = document.getElementById('f-refs');
+  else if (place.startsWith('conclusions:')) el = document.querySelector(`[data-concl-path="${place.split(':')[1]}"]`);
+  else if (k !== undefined) {
+    // k counts the blocks as saved: empty text blocks are not saved (sectionsPayload)
+    const blocks = blockAt(place)?.blocks || [];
+    let saved = -1;
+    const index = blocks.findIndex(b => !(b.type === 'text' && !(b.text || '').trim()) && ++saved === Number(k));
+    el = document.querySelector(`[data-blk="${place}|${index}"]`);
+  }
+  if (!el && /^\d/.test(place)) el = document.getElementById(`sec-${place.replaceAll('.', '-')}`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  flash(el.closest('.blk') || el);
+  const tas = el.matches('textarea') ? [el] : [...el.querySelectorAll('textarea')];
+  if (place === 'bibliography' && tas[0]) {
+    const lines = tas[0].value.split('\n');
+    const nonEmpty = lines.map((l, i) => [l, i]).filter(([l]) => l.trim());
+    const line = nonEmpty[Number(k)]?.[1];
+    if (line !== undefined) {
+      const start = lines.slice(0, line).join('\n').length + (line ? 1 : 0);
+      tas[0].focus({ preventScroll: true });
+      tas[0].setSelectionRange(start, start + lines[line].length);
+    }
+    return;
+  }
+  if (/^\d/.test(place) && k === undefined) {          // its heading, or a figure of the section
+    const title = el.querySelector('.sec-name');
+    if (title && finding.excerpt) selectInTextarea(title, finding);
+    return;
+  }
+  tas.some(ta => selectInTextarea(ta, finding));
+}
+
 /* ═════════ course work: task sheet and calendar plan (report.meta) ═════════ */
 let courseMeta = {};
 const COURSE_FIELDS = ['doc_code', 'specialty', 'year_of_study', 'semester', 'student_full_dative',
                        'deadline', 'issue_date', 'input_data', 'contents', 'graphics', 'abbreviations',
                        // a thesis
-                       'program', 'head', 'norm_control', 'keywords', 'abstract'];
+                       'program', 'head', 'norm_control', 'keywords', 'abstract', 'keywords_en', 'abstract_en'];
 const DEFAULT_CALENDAR = [
   'Отримання завдання, вибір і узгодження теми', 'Аналіз предметної області та джерел',
   'Основна частина: розробка, розрахунки, дослідження', 'Оформлення пояснювальної записки', 'Захист на комісії',
@@ -2576,6 +2975,8 @@ function onStructureEvent(e) {
   switch (e.type) {
     case 'click': {
       if (zone) return triggerUpload(zone.dataset.upload);
+      const doc = t.closest('[data-doc-upload]');
+      if (doc) return document.getElementById(`fd-${doc.dataset.docUpload.replaceAll('.', '-')}`)?.click();
       const child = t.closest('[data-add-child]');
       if (child) return addChild(child.dataset.addChild);
       const rm = t.closest('[data-remove-item]');
@@ -2588,6 +2989,7 @@ function onStructureEvent(e) {
       return;
     case 'change':
       if (t.matches('[data-file-input]')) handleFileInput(t, t.dataset.fileInput);
+      if (t.matches('[data-doc-input]')) uploadDocument(t, t.dataset.docInput);
       return;
     case 'dragover':
       if (zone) { e.preventDefault(); zone.classList.add('drag'); }
@@ -2609,6 +3011,33 @@ async function handleDrop(e, i) {
   await uploadFiles(files, i);
 }
 
+// A PDF document as an appendix (methodology 14.9): the server turns its pages into full-page images
+async function uploadDocument(input, sectionPath) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  if (!reportId) { toast('Спершу збережіть звіт — тоді можна додавати документи', 'err'); return; }
+  if (!(await saveReport({ quiet: true }))) return;     // the server checks that the section is an appendix
+  const btn = document.querySelector(`[data-doc-upload="${sectionPath}"]`);
+  setLoading(btn, true);
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('report_id', reportId);
+    fd.append('section_path', sectionPath);
+    const res = await apiFetch(`${API_URL}/upload/document`, {
+      method: 'POST', headers: { Authorization: `Bearer ${auth.token()}` }, body: fd,
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Upload failed');
+    const created = await res.json();
+    reportImages.push(...created.map(img => ({ available: true, ...img })));
+    renderImageGrid(String(sectionPath));
+    refreshLive();
+    toast(`Додано сторінок: ${created.length}`);
+  } catch (ex) { toast(`${file.name}: ${ex.message}`, 'err'); }
+  finally { setLoading(btn, false); }
+}
+
 async function handleFileInput(input, i) {
   await uploadFiles(Array.from(input.files), i);
   input.value = '';
@@ -2623,7 +3052,7 @@ async function uploadImages(id, files, sectionPath) {
     fd.append('report_id', id);
     fd.append('section_path', sectionPath);
     try {
-      const res = await fetch(`${API_URL}/upload/image`, {
+      const res = await apiFetch(`${API_URL}/upload/image`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${auth.token()}` },
         body: fd,
@@ -2658,8 +3087,11 @@ function renderImageGrid(path) {
         : `<button class="img-view" data-imgact="view" title="Переглянути"><img src="${API_URL}${img.url}" alt="" loading="lazy"><span class="img-zoom">${ICONS.expand}</span></button>`}
       <div class="img-meta">
         <span class="img-order">${k + 1}</span>
-        <input class="img-cap" value="${esc(img.caption)}" placeholder="Підпис рисунка" data-imgact="caption">
+        ${img.full_page
+          ? '<span class="img-page text-sm text-muted">Сторінка документа — окрема сторінка, без підпису</span>'
+          : `<input class="img-cap" value="${esc(img.caption)}" placeholder="Підпис рисунка" data-imgact="caption">`}
       </div>
+      ${img.full_page ? '' : `<textarea class="img-legend" rows="1" placeholder="Пояснення під рисунком (необов’язково): 1 – корпус; 2 – кришка" data-imgact="legend">${esc(img.legend || '')}</textarea>`}
       <div class="img-tools">
         <button class="pv-icon-btn" data-imgact="left" title="Раніше" ${k === 0 ? 'disabled' : ''}>${ICONS.left}</button>
         <button class="pv-icon-btn" data-imgact="right" title="Пізніше" ${k === list.length - 1 ? 'disabled' : ''}>${ICONS.right}</button>
@@ -2709,6 +3141,16 @@ function onImageCardEvent(e) {
   const imgId = Number(card.dataset.imgId);
   const img = reportImages.find(i => i.id === imgId);
   const act = el.dataset.imgact;
+  if (e.type === 'input' && act === 'legend') {
+    img.legend = el.value;
+    autoGrow(el);
+    clearTimeout(captionTimers[`l${imgId}`]);
+    captionTimers[`l${imgId}`] = setTimeout(() =>
+      req('PATCH', `/reports/${reportId}/images/${imgId}`, { legend: img.legend })
+        .catch(ex => toast('Пояснення не збережено: ' + ex.message, 'err')), 700);
+    refreshLive();
+    return;
+  }
   if (e.type === 'input' && act === 'caption') {
     img.caption = el.value;
     clearTimeout(captionTimers[imgId]);
@@ -3200,7 +3642,7 @@ function tourSteps() {
     { target: () => visible('#sections-container .upload-zone'), title: 'Рисунки',
       body: 'Перетягніть скріншоти — вони стануть «Рисунок 1 – …». Підпис і порядок змінюються на картці, клік відкриває перегляд.' },
     { target: () => visible('#appendix-card .panel-head'), title: 'Додатки',
-      body: 'Код програми, великі таблиці, креслення — у додатки: ДОДАТОК А, Б, … кожен з нової сторінки, з нумерацією А.1 всередині.' },
+      body: 'Код програми, великі таблиці, креслення — у додатки: Додаток А, Б, … кожен з нової сторінки, з нумерацією А.1 всередині.' },
     { target: '#mode-seg', title: latex ? 'Ви в режимі LaTeX' : 'Форма або LaTeX',
       body: latex ? 'Увесь вміст тут — код LaTeX. Він зберігається сам, а документ збирається з нього так само, як із форми.'
                   : 'Якщо вам зручніше LaTeX — перемкніться: увесь вміст стане кодом. Кнопка «.tex» угорі дасть архів для Overleaf.' },
@@ -3434,7 +3876,7 @@ function fileName(title, ext) {
 }
 
 async function fetchBytes(path) {
-  const res = await fetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${auth.token()}` } });
+  const res = await apiFetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${auth.token()}` } });
   if (res.status === 404) throw new Error('PDF_UNAVAILABLE');
   if (!res.ok) throw new Error('Не вдалося завантажити файл');
   return res.arrayBuffer();
@@ -3483,9 +3925,48 @@ const readParas = el => el.innerText.split('\n').map(l => l.trim()).filter(Boole
 ═══════════════════════════════════════════════════════ */
 const docLines = t => String(t || '').split('\n').map(l => l.trim()).filter(Boolean);
 // Paragraphs with inline formulas rendered; editable ones switch to raw text while focused
+// СКОРОЧЕННЯ: alphabetical, Ukrainian first, the abbreviation on the left (backend content.abbreviation_rows)
+const UK_ALPHABET = 'абвгґдеєжзиіїйклмнопрстуфхцчшщьюя';
+function abbreviationRows(text) {
+  const key = s => {
+    const w = s.toLowerCase();
+    const first = [...w].find(ch => /\p{L}/u.test(ch)) || '';
+    const group = UK_ALPHABET.includes(first) ? 0 : /[a-z]/.test(first) ? 1 : 2;
+    return [group, [...w].map(ch => UK_ALPHABET.includes(ch) ? UK_ALPHABET.indexOf(ch) : 100 + ch.codePointAt(0))];
+  };
+  const cmp = (a, b) => {
+    const [ga, ka] = key(a[0]), [gb, kb] = key(b[0]);
+    if (ga !== gb) return ga - gb;
+    for (let i = 0; i < Math.min(ka.length, kb.length); i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
+    return ka.length - kb.length;
+  };
+  return docLines(text).map(line => {
+    const parts = line.split(/\s+[–—-]\s+|\s*[–—]\s*|\s+=\s+/);
+    return parts.length > 1 ? [parts[0].trim(), line.slice(line.indexOf(parts[1], parts[0].length)).trim()] : [line, ''];
+  }).sort(cmp);
+}
+const abbreviationsHtml = text => `<table class="dv-abbr">${abbreviationRows(text).map(([a, b]) =>
+  `<tr><td>${inlineHtml(a)}</td><td>${inlineHtml(b)}</td></tr>`).join('')}</table>`;
+
+// Levels of list items, as backend content.list_levels: «а)» 1st, «1)» 2nd, «–» 3rd level of a complex list
+const LIST_KINDS = [/^[а-яіїєґa-z]\)\s/, /^\d{1,2}[.)]\s/, /^[–—\-•·]\s/];
+function listLevels(lines) {
+  const kinds = lines.map(l => LIST_KINDS.findIndex(re => re.test(l)));
+  const levels = lines.map(() => 0);
+  for (let i = 0; i < lines.length;) {
+    if (kinds[i] < 0) { i++; continue; }
+    let j = i;
+    while (j < lines.length && kinds[j] >= 0) j++;
+    const present = [...new Set(kinds.slice(i, j))].sort((a, b) => a - b);
+    for (let k = i; k < j; k++) levels[k] = present.indexOf(kinds[k]) + 1;
+    i = j;
+  }
+  return levels;
+}
 const mathParas = text => {
   const lines = docLines(text);
-  return lines.length ? lines.map(l => `<p>${inlineHtml(l)}</p>`).join('') : '<p><br></p>';
+  const levels = listLevels(lines);
+  return lines.length ? lines.map((l, i) => `<p${levels[i] > 1 ? ` style="text-indent:calc(var(--indent) * ${levels[i]})"` : ''}>${inlineHtml(l)}</p>`).join('') : '<p><br></p>';
 };
 const blockValueField = b => b.type === 'text' ? 'text' : b.type === 'code' ? 'code' : b.type === 'table' ? 'caption' : 'latex';
 
@@ -3493,22 +3974,26 @@ const blockValueField = b => b.type === 'text' ? 'text' : b.type === 'code' ? 'c
 const COURSE_TITLES = {
   en: { work: ['COURSE PAPER', '(title of the paper)'], project: ['COURSE PROJECT', '(title of the project)'] },
   it: { work: ['ELABORATO DEL CORSO', '(titolo dell’elaborato)'], project: ['PROGETTO DEL CORSO', '(titolo del progetto)'] },
+  sk: { work: ['SEMESTRÁLNA PRÁCA', '(názov práce)'], project: ['SEMESTRÁLNY PROJEKT', '(názov projektu)'] },
 };
 const THESIS_TITLES = {
   en: { bachelor: 'BACHELOR’S THESIS', master: 'MASTER’S THESIS' },
   it: { bachelor: 'TESI DI LAUREA', master: 'TESI DI LAUREA MAGISTRALE' },
+  sk: { bachelor: 'BAKALÁRSKA PRÁCA', master: 'DIPLOMOVÁ PRÁCA' },
 };
+const THESIS_HINT = { it: '(titolo della tesi)', sk: '(názov práce)' };
 const degreeOf = meta => meta?.degree === 'master' ? 'master' : 'bachelor';
 // Mirror of backend course_pages.degree_line
 const degreeLine = (meta, lang = 'uk') => lang === 'uk'
   ? `рівень вищої освіти: ${degreeOf(meta) === 'master' ? 'другий (магістерський)' : 'перший (бакалаврський)'}`
   : lang === 'it' ? (degreeOf(meta) === 'master' ? 'Laurea magistrale' : 'Laurea triennale')
+  : lang === 'sk' ? (degreeOf(meta) === 'master' ? 'Študijný stupeň: druhý (inžiniersky, magisterský)' : 'Študijný stupeň: prvý (bakalársky)')
   : `Degree: ${degreeOf(meta) === 'master' ? 'Master' : 'Bachelor'}`;
 const courseWords = (meta, lang = 'uk', kind = 'course') => {
   if (kind === 'thesis') {
     if (THESIS_TITLES[lang]) {
       const title = THESIS_TITLES[lang][degreeOf(meta)];
-      return { title, task_title: title, genitive: '', noun: '', finished: '', topic_hint: lang === 'it' ? '(titolo della tesi)' : '(title of the thesis)' };
+      return { title, task_title: title, genitive: '', noun: '', finished: '', topic_hint: THESIS_HINT[lang] || '(title of the thesis)' };
     }
     return { title: 'КВАЛІФІКАЦІЙНА РОБОТА', task_title: 'НА КВАЛІФІКАЦІЙНУ РОБОТУ', genitive: 'кваліфікаційної роботи', noun: 'роботи', finished: 'закінченої роботи', topic_hint: '(тема роботи)' };
   }
@@ -3576,16 +4061,41 @@ function taskSheetsHtml(doc) {
 const editable_note = () => '<p class="dv-note">Завдання й календарний план заповнюються у формі редактора (картка «Курсова: завдання і план» чи «Кваліфікаційна: титулка, завдання і реферат»).</p>';
 
 // Ukrainian plural: 1 джерело, 2 джерела, 5 джерел (backend course_pages._plural_uk)
+const pluralSk = (n, one, few, many) => n === 1 ? one : n >= 2 && n <= 4 ? few : many;
 const pluralUk = (n, one, few, many) => n % 10 === 1 && n % 100 !== 11 ? one
   : (n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? few : many);
 
-/* РЕФЕРАТ of a thesis: the counts line (the pages are known in the PDF), key words, text */
-function abstractSheetHtml(doc, images, loc, editAttr, textBlock) {
+// the key words of an abstract, in capitals; in alphabetical order when the profile says so
+// (backend course_pages.abstract_keywords: Ukrainian letters in their own order, before Latin ones)
+function keywordsLine(text, sorted, lang) {
+  const words = String(text || '').split(/\s+/).join(' ').trim();
+  if (!words || !sorted) return words.toUpperCase();
+  const key = w => [...w.toLocaleLowerCase()].flatMap(ch => {
+    const uk = lang === 'uk' ? UK_ALPHABET.indexOf(ch) : -1;
+    if (uk >= 0) return [[0, uk, 0]];
+    if (!/[\p{L}\p{N}]/u.test(ch)) return [];
+    const base = ch.normalize('NFD')[0];
+    return [[/[\x00-\x7f]/.test(base) ? 1 : 2, base.codePointAt(0), ch.codePointAt(0)]];
+  });
+  const cmp = (a, b) => {
+    for (let i = 0; i < Math.min(a.length, b.length); i++) {
+      for (let j = 0; j < 3; j++) if (a[i][j] !== b[i][j]) return a[i][j] - b[i][j];
+    }
+    return a.length - b.length;
+  };
+  return words.split(/[,;]/).map(w => w.trim().replace(/\.+$/, '').trim()).filter(Boolean)
+    .map(w => [key(w), w]).sort((a, b) => cmp(a[0], b[0])).map(([, w]) => w).join(', ').toUpperCase();
+}
+
+/* РЕФЕРАТ of a thesis: the counts line (the pages are known in the PDF), key words, text.
+   en: its ABSTRACT in English (the profile asks for it, or the student wrote one) */
+function abstractSheetHtml(doc, images, docLoc, editAttr, textBlock, en = false) {
+  const loc = en ? { ...docLoc, lang: 'en', T: DOC_TPL?.locales?.text?.en || { abstract: 'Abstract' } } : docLoc;
   const { T, up } = loc;
   const sections = doc.sections || [];
   const items = list => list.flatMap(s => [s, ...items(s.subsections || [])]);
   const tables = items(sections).reduce((n, s) => n + (s.blocks || []).filter(b => b.type === 'table' && (b.rows || []).some(r => r.some(c => String(c || '').trim()))).length, 0);
-  const figures = (images || []).filter(i => i.available !== false).length;
+  const figures = (images || []).filter(i => i.available !== false && !i.full_page).length;
   const sources = (doc.bibliography || []).filter(r => String(r || '').trim()).length;
   const appendices = sections.filter(s => s.appendix).length;
   const pages = '<span class="dv-pages" title="Кількість сторінок MLGR порахує в документі (вкладка PDF)">N</span>';
@@ -3593,19 +4103,25 @@ function abstractSheetHtml(doc, images, loc, editAttr, textBlock) {
     ? [`${pages} с.`, tables && `${tables} табл.`, figures && `${figures} рис.`,
        sources && `${sources} ${pluralUk(sources, 'джерело', 'джерела', 'джерел')}`,
        appendices && `${appendices} ${pluralUk(appendices, 'додаток', 'додатки', 'додатків')}`]
+    : loc.lang === 'sk'
+    ? [`${pages} s.`, tables && `${tables} ${pluralSk(tables, 'tabuľka', 'tabuľky', 'tabuliek')}`,
+       figures && `${figures} ${pluralSk(figures, 'obrázok', 'obrázky', 'obrázkov')}`,
+       sources && `${sources} ${pluralSk(sources, 'zdroj', 'zdroje', 'zdrojov')}`,
+       appendices && `${appendices} ${pluralSk(appendices, 'príloha', 'prílohy', 'príloh')}`]
     : loc.lang === 'it'
     ? [`${pages} pp.`, tables && `${tables} ${tables === 1 ? 'tabella' : 'tabelle'}`, figures && `${figures} ${figures === 1 ? 'figura' : 'figure'}`,
        sources && `${sources} ${sources === 1 ? 'fonte' : 'fonti'}`, appendices && `${appendices} ${appendices === 1 ? 'appendice' : 'appendici'}`]
     : [`${pages} p.`, tables && `${tables} table${tables === 1 ? '' : 's'}`, figures && `${figures} figure${figures === 1 ? '' : 's'}`,
        sources && `${sources} reference${sources === 1 ? '' : 's'}`, appendices && `${appendices} appendi${appendices === 1 ? 'x' : 'ces'}`];
-  const head = loc.lang === 'uk' ? 'Кваліфікаційна робота' : loc.lang === 'it' ? 'Tesi' : 'Thesis';
+  const head = { uk: 'Кваліфікаційна робота', it: 'Tesi', sk: 'Záverečná práca' }[loc.lang] || 'Thesis';
   const meta = doc.meta || {};
+  const sfx = en ? '_en' : '';
   return `
-      <section class="dv-sheet dv-abstract" id="dv-abstract">
+      <section class="dv-sheet dv-abstract" id="dv-abstract${sfx}" ${en ? 'lang="en"' : ''}>
         <p class="c b">${esc(up(T.abstract || 'Реферат'))}</p>
         <p>${head}: ${parts.filter(Boolean).join(', ').replace(/\.$/, '')}.</p>
-        <p class="dv-keywords" ${editAttr('meta|keywords', 'Ключові слова через кому')}>${esc(String(meta.keywords || '').toUpperCase())}</p>
-        ${textBlock('meta|abstract', 'Об’єкт, мета, методи дослідження, отримані результати', meta.abstract)}
+        <p class="dv-keywords" ${editAttr(`meta|keywords${sfx}`, en ? 'Ключові слова англійською через кому' : 'Ключові слова через кому')}>${esc(keywordsLine(meta[`keywords${sfx}`], docLoc.Y.keywords_sorted, loc.lang))}</p>
+        ${textBlock(`meta|abstract${sfx}`, en ? 'Реферат англійською: object, aim, methods, results' : 'Об’єкт, мета, методи дослідження, отримані результати', meta[`abstract${sfx}`])}
       </section>`;
 }
 
@@ -3639,19 +4155,20 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
   const itemHtml = (item, path, depth, label, ctx) => {
     const isApp = depth === 1 && item.appendix;
     const tag = `h${depth}`;
-    const place = depth === 1 ? (isApp ? 'Назва додатка' : 'Назва розділу') : depth === 2 ? 'Назва підрозділу' : 'Назва пункту';
-    const title = item.title.trim() || (depth === 1 ? (isApp ? '' : `${T.section} ${label}`) : `${depth === 2 ? T.subsection : T.item} ${label}`);
+    const place = depth === 1 ? (isApp ? 'Назва додатка' : 'Назва розділу') : depth === 2 ? 'Назва підрозділу' : depth === 3 ? 'Назва пункту' : 'Назва підпункту';
+    const title = item.title.trim() || (depth === 1 ? (isApp ? '' : `${T.section} ${label}`)
+      : `${depth === 2 ? T.subsection : depth === 3 ? T.item : (T.subitem || T.item)} ${label}`);
     const no = k => ctx.local ? `${ctx.sec}.${++ctx.c[k]}` : String(++global[k]);
-    toc.push([isApp ? `${tocUp(T.appendix)} ${label} ${item.title.trim()}` : `${label} ${depth === 1 ? tocUp(title) : title}`, Math.min(depth, 3), path, label, isApp]);
+    if (depth < 4) toc.push([isApp ? `${loc.Y.toc_upper === false ? T.appendix : loc.appUp(T.appendix)} ${label} ${item.title.trim()}` : `${label} ${depth === 1 ? tocUp(title) : title}`, depth, path, label, isApp]);
     // a heading with nothing under it before the next heading (report_outline.py: no blank lines between them)
     const bare = !item.blocks.some(b => b.type !== 'text' || (b.text || '').trim()) && !imagesIn(images, path).length
-      && depth < 3 && (item.subsections || []).length > 0;
+      && depth < MAX_DEPTH && (item.subsections || []).length > 0;
 
     let html = `
         ${depth === 1 ? pagebreak : ''}
         <div class="dv-block depth-${depth} ${bare ? 'dv-bare' : ''}" id="dv-${path.replaceAll('.', '-')}" data-path="${path}">
           ${editable ? `<div class="dv-hover">
-            ${depth < 3 ? `<button data-act="sub" data-path="${path}" title="Додати ${depth === 1 ? 'підрозділ' : 'пункт'}">${ICONS.plus} ${depth === 1 ? 'Підрозділ' : 'Пункт'}</button>` : ''}
+            ${depth < MAX_DEPTH ? `<button data-act="sub" data-path="${path}" title="Додати ${CHILD_NAME[depth].toLowerCase()}">${ICONS.plus} ${CHILD_NAME[depth]}</button>` : ''}
             <button data-act="addtext" data-path="${path}" title="Додати абзац тексту">${ICONS.text} Текст</button>
             <button data-act="addcode" data-path="${path}" title="Додати лістинг коду">${ICONS.code} Код</button>
             <button data-act="addformula" data-path="${path}" title="Додати формулу">${ICONS.sigma} Формула</button>
@@ -3669,7 +4186,7 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
         ? `<button class="dv-blk-del" data-act="blkdel" data-path="${path}" data-k="${k}" title="Видалити блок">${ICONS.x}</button>` : '';
       if (b.type === 'text') {
         // «де …» right under a formula: the formula's legend
-        const where = item.blocks[k - 1]?.type === 'formula' && /^\s*(де|where|dove)(?=[\s:]|$)/i.test(b.text || '');
+        const where = item.blocks[k - 1]?.type === 'formula' && /^\s*(де|where|dove|kde)(?=[\s:]|$)/i.test(b.text || '');
         html += `<div class="dv-blk ${where ? 'dv-where' : ''}">${del}${textBlock(bind, 'Текст — що зроблено, які результати', b.text)}</div>`;
       } else if (b.type === 'code') {
         html += `<div class="dv-blk">${del}<p class="dv-cap-left" data-cap-of="${path}" data-sep="${esc(sep)}">${esc(loc.cap('listing', no('listing'), title))}</p>
@@ -3685,7 +4202,8 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
           }).join('')}</tr>`).join('')}</table></div>`;
       } else {
         html += `<div class="dv-blk dv-formula">${del}
-          <div class="dv-f-row"><span></span><span class="dv-f-math">${mathHtml(b.latex, true) || (editable ? '<span class="dv-f-empty">формула</span>' : '')}</span><span class="dv-f-no">(${ctx.sec}.${++ctx.c.formula})</span></div>
+          ${formulaRowsHtml(b.latex, b.numbered === false ? '' : `(${ctx.sec}.${++ctx.c.formula})`)
+            || `<div class="dv-f-row"><span></span><span class="dv-f-math">${mathHtml(b.latex, true) || (editable ? '<span class="dv-f-empty">формула</span>' : '')}</span><span class="dv-f-no">${b.numbered === false ? '' : `(${ctx.sec}.${ctx.c.formula})`}</span></div>`}
           ${editable ? `<code class="dv-f-src" ${editAttr(bind, 'LaTeX формули, напр. \\frac{a}{b}')}>${esc(b.latex)}</code>` : ''}
         </div>`;
       }
@@ -3693,10 +4211,20 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
 
     const figs = imagesIn(images, path);
     figs.forEach((img, k) => {
+      if (img.full_page) {          // a page of a document in an appendix: a page of its own, no caption
+        html += `${pagebreak || '<div class="dv-pagebreak" aria-hidden="true"><span>нова сторінка</span></div>'}
+          <figure class="dv-fig dv-page-img" data-img="${img.id}">
+          ${img.available === false ? '<div class="dv-fig-lost">Файл втрачено на сервері — видаліть сторінку і вставте документ ще раз</div>'
+            : `<img src="${API_URL}${img.url}" alt="" ${editable ? `data-act="viewimg" data-img="${img.id}" title="Переглянути"` : ''}>`}
+          ${editable ? `<div class="dv-fig-tools"><button data-act="delimg" data-img="${img.id}" title="Видалити сторінку">${ICONS.trash}</button></div>` : ''}
+          </figure>`;
+        return;
+      }
       html += `<figure class="dv-fig" data-img="${img.id}">
           ${img.available === false
             ? `<div class="dv-fig-lost">Файл рисунка втрачено на сервері — видаліть його і завантажте ще раз</div>`
             : `<img src="${API_URL}${img.url}" alt="" ${editable ? `data-act="viewimg" data-img="${img.id}" title="Переглянути"` : ''}>`}
+          ${(img.legend || '').trim() ? `<div class="dv-legend">${docLines(img.legend).map(l => `<p>${inlineHtml(l)}</p>`).join('')}</div>` : ''}
           <figcaption>${esc(T.figure)} ${no('figure')}${esc(sep)}<span ${editAttr(`img|${img.id}`, 'підпис рисунка')}>${esc(img.caption)}</span></figcaption>
           ${editable ? `<div class="dv-fig-tools">
             <button data-act="imgup" data-img="${img.id}" title="Раніше" ${k === 0 ? 'disabled' : ''}>${ICONS.up}</button>
@@ -3706,7 +4234,7 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
         </figure>`;
     });
     html += '</div>';
-    if (depth < 3) (item.subsections || []).forEach((sub, k) => { html += itemHtml(sub, `${path}.${k}`, depth + 1, `${label}.${k + 1}`, ctx); });
+    if (depth < MAX_DEPTH) (item.subsections || []).forEach((sub, k) => { html += itemHtml(sub, `${path}.${k}`, depth + 1, `${label}.${k + 1}`, ctx); });
     return html;
   };
 
@@ -3746,6 +4274,9 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
   return titlePage
     + (course && meta.task_sheet && loc.ua ? taskSheetsHtml(doc) : '')
     + (thesis ? abstractSheetHtml(doc, images, loc, editAttr, textBlock) : '')
+    // the ABSTRACT in English (backend course_pages.english_abstract)
+    + (thesis && loc.lang !== 'en' && (rules.abstract_english || String(meta.abstract_en || meta.keywords_en || '').trim())
+      ? abstractSheetHtml(doc, images, loc, editAttr, textBlock, true) : '')
     + (meta.no_toc ? '' : `
       <section class="dv-sheet dv-toc ${sheet.cls}" style="${sheet.style}" lang="${loc.lang}">
         <p class="dv-toc-title">${esc(up(T.contents))}</p>
@@ -3753,7 +4284,9 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
         <p class="dv-note">Зміст складається автоматично; номери сторінок з'являться в документі (вкладка PDF).</p>
       </section>`) + `
       <section class="dv-sheet dv-body ${sheet.cls} ${essayLike ? 'is-essay' : ''} ${course ? 'is-course' : ''}" style="${sheet.style}" lang="${loc.lang}">
-        ${abbreviations ? `<h1 class="dv-h">${esc(T.abbreviations)}</h1>${textBlock('meta|abbreviations', 'Термін – пояснення', meta.abbreviations)}${pagebreak}` : ''}
+        ${abbreviations ? `<h1 class="dv-h">${esc(T.abbreviations)}</h1>${editable
+          ? textBlock('meta|abbreviations', 'Термін – пояснення', meta.abbreviations) + '<p class="dv-note">У документі скорочення стануть за абеткою, у два стовпці.</p>'
+          : abbreviationsHtml(meta.abbreviations)}${pagebreak}` : ''}
         <h1 class="dv-h">${esc(front.title)}</h1>
         ${textBlock(front.bind, front.ph, front.text)}
         ${main}
@@ -4049,8 +4582,8 @@ async function openPreview(id, title, opts = {}) {
       if (!item) return;
       const depth = span.dataset.tocPath.split('.').length;
       const num = span.dataset.num;
-      const { T, up } = docLocale(doc);
-      span.textContent = span.dataset.app ? `${up(T.appendix)} ${num} ${item.title.trim()}`
+      const { T, up, appUp } = docLocale(doc);
+      span.textContent = span.dataset.app ? `${appUp(T.appendix)} ${num} ${item.title.trim()}`
         : `${num} ${depth === 1 ? up(item.title.trim() || `${T.section} ${num}`) : (item.title.trim() || num)}`;
     });
     pages.querySelectorAll('[data-cap-of]').forEach(p => {
@@ -4074,6 +4607,7 @@ async function openPreview(id, title, opts = {}) {
       + item('Титульна сторінка', '.dv-title')
       + (pages.querySelector('#dv-task') ? item('Завдання', '#dv-task') + item('Календарний план', '#dv-plan') : '')
       + (pages.querySelector('#dv-abstract') ? item('Реферат (анотація)', '#dv-abstract') : '')
+      + (pages.querySelector('#dv-abstract_en') ? item('Реферат англійською (Abstract)', '#dv-abstract_en') : '')
       + item(doc.kind === 'lab' ? 'Мета роботи' : 'Вступ', '.dv-body')
       + sectionItems(false)
       + item('Висновки', '#dv-conclusion')
@@ -4165,7 +4699,7 @@ async function openPreview(id, title, opts = {}) {
     } else if (act === 'sub') {
       const depth = path.split('.').length;
       block.subsections = block.subsections || [];
-      block.subsections.push(newItem(depth < 2));
+      block.subsections.push(newItem(depth + 1 < MAX_DEPTH));
       touch(); render();
       focusBind(`sec|${path}.${block.subsections.length - 1}`);
     } else if (act === 'addtext' || act === 'addcode' || act === 'addformula' || act === 'addtable') {
@@ -4360,8 +4894,9 @@ function createPdfView(root, id) {
 }
 
 function plural(n, one, few, many) {
-  // English, Italian: one / many (the words themselves are translated by i18n.js)
-  if (window.i18n && window.i18n.lang !== 'uk') return n === 1 ? one : many;
+  // the Ukrainian forms are passed; i18n.js translates the one chosen
+  if (window.i18n?.lang === 'sk') return pluralSk(n, one, few, many);            // 1 / 2–4 / 5 and 0
+  if (window.i18n && window.i18n.lang !== 'uk') return n === 1 ? one : many;    // English, Italian
   const m10 = n % 10, m100 = n % 100;
   if (m10 === 1 && m100 !== 11) return one;
   if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return few;

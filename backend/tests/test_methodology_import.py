@@ -41,6 +41,11 @@ def test_sentences_hold_the_whole_text():
     # an initial or a short abbreviation does not end a sentence
     assert segments("Іванов І. І. Економіка. Київ : вид-во ім. Шевченка, 2020. С. 5.") == [
         "Іванов І. І. Економіка.", "Київ : вид-во ім. Шевченка, 2020.", "С. 5."]
+    # a line in capitals inside an open quote is no heading
+    assert segments("Структурні елементи «РЕФЕРАТ», «СКОРОЧЕННЯ ТА\nУМОВНІ ПОЗНАКИ», «ПЕРЕЛІК ДЖЕРЕЛ\n"
+                    "ПОСИЛАННЯ» не нумерують.\nУМОВНІ ПОЗНАКИ") == [
+        "Структурні елементи «РЕФЕРАТ», «СКОРОЧЕННЯ ТА УМОВНІ ПОЗНАКИ», «ПЕРЕЛІК ДЖЕРЕЛ ПОСИЛАННЯ» не нумерують.",
+        "УМОВНІ ПОЗНАКИ"]
     parts = group(sentences, limit=3000)
     assert len(parts) > 1 and [k for part in parts for k in part] == list(range(1, len(sentences) + 1))
     assert group(sentences, numbers=[2, 5, 9]) == [[2, 5, 9]]
@@ -92,7 +97,7 @@ def _item(s, type_, **kw):
 
 SENTENCES = ["МЕТОДИЧНІ ВКАЗІВКИ", "1 ЗАГАЛЬНІ ВИМОГИ", RULES[0], "Кегль 14.", "Кегль 12.", "Код 50 pt.",
              "Курсова: 2 рядки після заголовка.", "Шапка таблиці повторюється.", "Текст вирівнюють магією.",
-             "Десяткова кома.", RULES[2], "Роботу переплітають.", "Мета вказівок.", "Наприклад: «Рисунок 1.1»."]
+             "У десяткових дробах ціле відділяють комою.", RULES[2], "Роботу переплітають.", "Мета вказівок.", "Підписи рисунків слід ставити знизу."]
 
 
 def test_assemble_applies_only_what_fits():
@@ -117,7 +122,7 @@ def test_assemble_applies_only_what_fits():
     assert data["kinds"]["course"]["h1_space_after"] == 2 and data["kinds"]["lab"]["h1_space_after"] == 0
     ins = data["source"]["instructions"]
     assert [i["status"] for i in ins] == ["applied", "applied", "manual", "manual", "applied", "applied", "manual",
-                                          "planned", "student", "manual", "info", "manual"]
+                                          "check", "student", "manual", "info", "manual"]
     assert "суперечить вказівці 2" in ins[2]["how"] and "значення 50 не підходить" in ins[3]["how"]
     assert data["layout"]["code_pt"] == 12
     assert [i["id"] for i in ins] == [str(n) for n in range(1, 13)]
@@ -129,7 +134,7 @@ def test_assemble_applies_only_what_fits():
 
 
 def test_names_from_another_list_and_rules_of_one_sentence():
-    sentences = ["Розділи з нової сторінки.", "Номер сторінки праворуч.", "Посилання на всі таблиці.",
+    sentences = ["Розділи з нової сторінки.", "Номер сторінки праворуч.", "На всі таблиці мають бути посилання.",
                  "Шрифт 14, без переносів.", "Вступ і висновки не нумерують."]
     data, _ = mi.assemble(sentences, [{"language": "uk", "items": [
         _item(1, "auto", auto="new_page_sections"),             # a setting named as auto: switched on
@@ -140,7 +145,7 @@ def test_names_from_another_list_and_rules_of_one_sentence():
         _item(5, "setting", set={"structural_unnumbered": True}),  # an AUTO name given as a setting
     ]}])
     ins = data["source"]["instructions"]
-    assert [i["status"] for i in ins] == ["applied", "manual", "planned", "applied", "applied", "applied"]
+    assert [i["status"] for i in ins] == ["applied", "manual", "check", "applied", "applied", "applied"]
     assert ins[5]["how"].startswith("Вступ, висновки")
     assert data["kinds"]["lab"]["new_page_sections"] is True
     assert "зараз: справа вгорі" in ins[1]["how"]
@@ -232,7 +237,7 @@ def inline_jobs(monkeypatch, engine):
     def fake(prompt, import_id=None):
         calls.append(prompt)
         numbers = [int(n) for n in re.findall(r"^\[(\d+)\]", prompt, re.M)]
-        first = [_item(numbers[0], "setting", set={"font_pt": 13})] if numbers[0] == 1 else []
+        first = [_item(numbers[0], "setting", set={"indent_cm": 1.5})] if numbers[0] == 1 else []
         return {"title": "МВ до оформлення", "language": "uk",
                 "items": first + [_item(n, "student") for n in numbers[len(first):]]}
 
@@ -252,7 +257,7 @@ def test_upload_read_and_save(client, auth_headers, inline_jobs):
     assert created.status_code == 201
     job = client.get(f"/profiles/imports/{created.json()['id']}", headers=auth_headers).json()
     assert job["status"] == "done" and job["title"] == "МВ до оформлення"
-    assert job["profile"]["layout"]["font_pt"] == 13 and len(job["profile"]["source"]["instructions"]) == 60
+    assert job["profile"]["layout"]["indent_cm"] == 1.5 and len(job["profile"]["source"]["instructions"]) == 60
     assert len(inline_jobs) == 1                                   # one part, every sentence answered
     assert client.get("/profiles/imports/latest", headers=auth_headers).json()["id"] == job["id"]
 
@@ -305,7 +310,8 @@ def test_upload_errors(client, auth_headers, inline_jobs, monkeypatch):
 def test_a_lost_job_goes_on_from_its_last_part(engine, inline_jobs, monkeypatch):
     text = "\n".join(RULES * 400)                       # several parts
     total = len(group(segments(text)))           # no sentence of the rules is set aside
-    first = {"language": "uk", "last_section": "", "missing": [], "items": [_item(1, "info", text="Перша частина.")]}
+    # sentence 3 has no setting in it: nothing but the saved answer decides its status
+    first = {"language": "uk", "last_section": "", "missing": [], "items": [_item(3, "info", text="Перша частина.")]}
     with Session(engine) as session:
         job = MethodologyImport(user_id=1, text_hash="x", text=text, status=mi.RUNNING, parts_total=total,
                                 parts_done=1, partial={"v": mi.PROMPT_VERSION, "parts": [first]},
@@ -318,8 +324,8 @@ def test_a_lost_job_goes_on_from_its_last_part(engine, inline_jobs, monkeypatch)
         done = session.get(MethodologyImport, job.id)
         assert done.status == "done" and done.parts_done == total
         first_instruction = done.profile["source"]["instructions"][0]
-        # from the saved part (info); read again, the model would have made it a setting
-        assert first_instruction["status"] == "info" and first_instruction["text"] == RULES[0]
+        # from the saved part (info); read again, the model would have made it "student"
+        assert first_instruction["status"] == "info" and first_instruction["text"] == RULES[2]
     assert len(inline_jobs) == total - 1               # the first part was not read again
     # parts read by another version of the reading are not reused: their numbers may differ
     assert mi.saved_parts({"parts": [first]}) == [] and mi.saved_parts(None) == []
@@ -363,3 +369,138 @@ def test_the_daily_limit_is_waited_out_and_shown(monkeypatch, engine):
         answers[:] = [limit("tokens per day (TPD)", str(24 * 3600))]
         mi._ask("prompt", job.id)
     assert mi._seconds(None, "Please try again in 16m45.69s.") == pytest.approx(1005.69)
+
+
+def test_manual_is_asked_about_again(monkeypatch):
+    sentences = ["Після номера розділу крапку не ставлять.", "Текст друкують чорнилом.", "Колонки нумерують."]
+    prompts = []
+
+    def fake(prompt, import_id=None):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            return {"items": [_item(1, "manual", note="без крапки"), _item(2, "manual", note="чорнило"),
+                              _item(3, "student")]}
+        return {"items": [_item(1, "auto", auto="headings_plain"), _item(2, "manual", note="чорнило")]}
+
+    monkeypatch.setattr(mi, "_ask", fake)
+    result = mi.read_part(sentences, [1, 2, 3], 1, 1)
+    assert len(prompts) == 2 and "[1] " in prompts[1] and "[2] " in prompts[1] and "[3] " not in prompts[1]
+    assert sorted((i["s"], i["type"]) for i in result["items"]) == [([1], "auto"), ([2], "manual"), ([3], "student")]
+
+
+def test_settings_the_model_missed_are_applied():
+    sentences = ["Відстань між заголовками й попереднім та наступним текстом – два рядки.",
+                 "Номер супроводжують словом «Таблиця» та розташовують над таблицею з абзацного відступу.",
+                 "Перший рядок пояснення починають без абзацного відступу словом «де».",
+                 "Поля: ліве — 30 мм.", "Текст друкують чорнилом.", "Таблиці підписують словом «Таблиця» посередині."]
+    data, _ = mi.assemble(sentences, [{"language": "uk", "items": [
+        _item(1, "manual", note="два рядки"), _item(2, "auto", auto="table_caption"), _item(3, "student"),
+        _item(4, "setting", set={"margin_left_mm": 30}), _item(5, "manual", note="чорнило"),
+        _item(6, "setting", set={"table_caption_align": "center"})]}])
+    ins = data["source"]["instructions"]
+    assert [i["status"] for i in ins] == ["applied", "applied", "applied", "applied", "manual", "manual"]
+    assert data["kinds"]["course"]["h1_space_after"] == 2 and data["kinds"]["lab"]["sub_space_before"] == 2
+    assert data["layout"]["formula_where_indent"] is False
+    # sentences 2 and 6 contradict each other: the first stands, the second says so
+    assert data["layout"]["table_caption_align"] == "indent" and "Над таблицею" in ins[1]["how"]
+    assert "суперечить вказівці 2" in ins[5]["how"]
+    assert ins[0]["how"].startswith("Профіль:")
+
+
+def test_check_and_added_names():
+    data, _ = mi.assemble(["Багатозначні числа розділяють на групи по три цифри.", "Таблицю переносять з написом.",
+                           "Прості дроби пишуть через косу риску.", "Між числом і позначенням одиниці залишають пробіл."],
+                          [{"language": "uk", "items": [
+        _item(1, "check", check="checker"), _item(2, "auto", auto="table_continuation"),
+        _item(3, "checker", checker="checker"),     # the checker does not look at fractions: the student's
+        _item(4, "student")]}])                     # ...and it does look at units
+    assert [i["status"] for i in data["source"]["instructions"]] == ["check", "applied", "student", "check"]
+    assert "AUTO:" in mi._SYSTEM and "table_continuation" in mi._SYSTEM.split("CHECK:")[0].split("AUTO:")[1]
+    assert "PLANNED" not in mi._SYSTEM.split("JSON only")[1]
+
+
+def test_unknown_names_are_asked_about_again(monkeypatch):
+    sentences = ["Щільність тексту має бути однаковою.", "Багатозначні числа розділяють на групи по три цифри."]
+    prompts = []
+
+    def fake(prompt, import_id=None):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            return {"items": [_item(1, "checker", text="щільність"), _item(2, "checker", checker="checker")]}
+        return {"items": [_item(1, "auto", auto="black_text")]}
+
+    monkeypatch.setattr(mi, "_ask", fake)
+    result = mi.read_part(sentences, [1, 2], 1, 1)
+    assert len(prompts) == 2 and "[1] " in prompts[1] and "[2] " not in prompts[1]
+    assert sorted((i["s"], i["type"]) for i in result["items"]) == [([1], "auto"), ([2], "checker")]
+
+
+def test_rules_of_words_and_spacing_in_tables():
+    sentences = ["Шрифт 14, інтервал 1,5.", "У таблицях дозволяється шрифт 12 пт, міжрядковий інтервал – 1,0.",
+                 "Після номера розділу крапку не ставлять.", "Заголовок таблиці повинен бути стислим."]
+    data, _ = mi.assemble(sentences, [{"language": "uk", "items": [
+        _item(1, "setting", set={"font_pt": 14, "line_spacing": 1.5}),
+        _item(2, "setting", set={"table_pt": 12, "line_spacing": 1.0}),
+        _item(3, "manual", note="без крапки"), _item(4, "student")]}])
+    ins = data["source"]["instructions"]
+    assert [i["status"] for i in ins] == ["applied", "applied", "applied", "student"]
+    assert data["layout"]["line_spacing"] == 1.5 and data["layout"]["table_pt"] == 12
+    assert "інтервал 1,0" in ins[1]["how"] and "без крапки після номера" in ins[2]["how"]
+
+
+def test_title_page_is_set_aside_and_unanswered_non_rules_are_no_instructions():
+    sentences = ["МІНІСТЕРСТВО ОСВІТИ І НАУКИ УКРАЇНИ", "МЕТОДИЧНІ ВКАЗІВКИ", "Харків 2022", "ЗМІСТ",
+                 "1 Загальні вимоги", "Шрифт слід брати 14.", "Кафедра економіки", "Заголовки розділяють крапкою."]
+    assert set(set_aside(sentences)) >= {1, 2, 3}
+    assert 6 not in set_aside(sentences)
+    parts = [{"language": "uk", "items": [_item(6, "setting", set={"font_pt": 14})], "missing": [7, 8]}]
+    data, _ = mi.assemble(sentences, parts)
+    ins = data["source"]["instructions"]
+    assert [(i["text"], i["status"]) for i in ins] == [
+        ("Шрифт слід брати 14.", "applied"), ("Заголовки розділяють крапкою.", "manual")]
+    assert "Кафедра економіки" in [s["text"] for s in mi.skipped_sentences(sentences, parts)]
+
+
+def test_exact_rules_overrule_the_model_and_cover_what_it_called_info():
+    """A real reading (2026-12-11): the model called the «два рядки» rule background and read
+    «як у тексті» as no blank line after a heading; a font size of "?" came for a print rule."""
+    sentences = ["Відстань між заголовками й попереднім та наступним текстом – два рядки.",
+                 "Відстань між основами рядків заголовка, а також між двома заголовками приймають такою, як у тексті.",
+                 "Шрифт друку має бути чітким, стрічка – чорного кольору, середньої жирності.",
+                 "2 НУМЕРАЦІЯ СТОРІНОК",
+                 "Вище та нижче таблиці потрібно залишити по одному вільному (пустому) рядку.",
+                 "Вище та нижче кожної формули потрібно залишити по одному вільному (пустому) рядку.",
+                 "Нумерують лише ті формули, на які є посилання в тексті."]
+    parts = [{"language": "uk", "items": [
+        _item(1, "info"),
+        _item(2, "setting", set={"h1_space_after": "0"}),
+        _item(3, "setting", set={"font_pt": "?"}),
+        _item(4, "setting", set={"page_number": "?"}),
+        _item(5, "manual", note="залишити по одному вільному рядку"),
+        _item(6, "manual", note="залишити по одному вільному рядку"),
+        _item(7, "manual", note="ті формули, на які є посилання"),
+    ]}]
+    data, _ = mi.assemble(sentences, parts)
+    for kind in ("lab", "course"):
+        assert data["kinds"][kind]["h1_space_after"] == 2 and data["kinds"][kind]["sub_space_before"] == 2
+    ins = data["source"]["instructions"]
+    assert [i["text"] for i in ins] == [s for k, s in enumerate(sentences) if k != 3]   # the heading is no rule
+    assert [i["status"] for i in ins] == ["applied", "applied", "applied", "applied", "applied", "check"]
+    assert "без порожніх рядків між заголовками поспіль" in ins[1]["how"] and "— 0" not in ins[1]["how"]
+    assert "незрозуміле" not in ins[2]["how"] and ins[2]["how"].startswith("Текст чорний")
+    assert ins[3]["how"] == ins[4]["how"] == "Профіль: порожній рядок довкола рисунків, формул, таблиць — так."
+    assert {s["n"]: s["heading"] for s in mi.skipped_sentences(sentences, parts)} == {4: True}
+
+
+def test_a_setting_is_not_named_twice():
+    sentences = ["Всі структурні частини мають починатися з нової сторінки."]
+    data, _ = mi.assemble(sentences, [{"language": "uk", "items": [_item(1, "auto", auto="new_page_sections")]}])
+    how = data["source"]["instructions"][0]["how"]
+    assert how.count("з нової сторінки") == 1, how
+
+
+def test_capital_lines_are_headings():
+    assert mi.looks_like_heading("2 НУМЕРАЦІЯ СТОРІНОК") and mi.looks_like_heading("«ВСТУП».")
+    assert mi.looks_like_heading("1.2 ВИМОГИ ДО ТАБЛИЦЬ")
+    assert not mi.looks_like_heading("Кегль 14.") and not mi.looks_like_heading("A4")
+    assert not mi.looks_like_heading("РЕФЕРАТ, ЗМІСТ і ВСТУП друкують великими літерами.")

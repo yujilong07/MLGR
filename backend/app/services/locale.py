@@ -12,6 +12,10 @@ English but formats by ДСТУ); a new report takes the standard that goes with
           1.5 spacing, 2.5 cm margins, «Figura 1: Titolo», page numbers at the bottom.
     intl  International, APA-like: Times New Roman 12, double spacing, 1 inch margins,
           «Figure 1. Title», left-aligned text.
+    sk    Slovak university conventions (each university has its own smernica; these are the
+          usual values): Times New Roman 12, 1.5 spacing, margins 25/20/25/35 mm (binding on the
+          left), «Obrázok 1: Názov» below a figure, «Tabuľka 1: Názov» above a table, references
+          by STN ISO 690 numbered [1], page numbers at the bottom.
 
 The layout numbers live in format profiles (services/profiles.py): these three standards are
 the built-in profiles, and a report may carry a profile of its own (report.format_profile, a
@@ -27,9 +31,9 @@ from typing import Optional
 
 from app.services import profiles as format_profiles
 
-LANGUAGES = ("uk", "en", "it")
-STANDARDS = ("dstu", "it", "intl")
-DEFAULT_STANDARD = {"uk": "dstu", "en": "intl", "it": "it"}
+LANGUAGES = ("uk", "en", "it", "sk")
+STANDARDS = ("dstu", "it", "intl", "sk")
+DEFAULT_STANDARD = {"uk": "dstu", "en": "intl", "it": "it", "sk": "sk"}
 
 LATIN_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
@@ -39,8 +43,8 @@ TEXT = {
         "references": "Перелік посилань", "references_course": "Перелік джерел посилання",
         "abbreviations": "Скорочення та умовні познаки", "appendix": "Додаток",
         "abstract": "Реферат", "section_conclusions": "Висновки до розділу",
-        "figure": "Рисунок", "table": "Таблиця", "listing": "Лістинг",
-        "section": "Розділ", "subsection": "Підрозділ", "item": "Пункт", "untitled": "Без назви",
+        "figure": "Рисунок", "table": "Таблиця", "listing": "Лістинг", "table_continued": "Продовження таблиці {0}",
+        "section": "Розділ", "subsection": "Підрозділ", "item": "Пункт", "subitem": "Підпункт", "untitled": "Без назви",
         # ДСТУ 3008:2015: the Ukrainian alphabet without Ґ, Є, З, І, Ї, Й, О, Ч, Ь
         "appendix_letters": "АБВГДЕЖИКЛМНПРСТУФХЦШЩЮЯ",
         "language_name": "українська",
@@ -50,8 +54,8 @@ TEXT = {
         "references": "References", "references_course": "References",
         "abbreviations": "Abbreviations", "appendix": "Appendix",
         "abstract": "Abstract", "section_conclusions": "Conclusions to chapter",
-        "figure": "Figure", "table": "Table", "listing": "Listing",
-        "section": "Section", "subsection": "Subsection", "item": "Subsection", "untitled": "Untitled",
+        "figure": "Figure", "table": "Table", "listing": "Listing", "table_continued": "Table {0} (continued)",
+        "section": "Section", "subsection": "Subsection", "item": "Subsection", "subitem": "Subsection", "untitled": "Untitled",
         "appendix_letters": LATIN_LETTERS,
         "language_name": "English",
     },
@@ -60,15 +64,25 @@ TEXT = {
         "references": "Bibliografia", "references_course": "Bibliografia",
         "abbreviations": "Abbreviazioni", "appendix": "Appendice",
         "abstract": "Abstract", "section_conclusions": "Conclusioni del capitolo",
-        "figure": "Figura", "table": "Tabella", "listing": "Listato",
-        "section": "Sezione", "subsection": "Sottosezione", "item": "Paragrafo", "untitled": "Senza titolo",
+        "figure": "Figura", "table": "Tabella", "listing": "Listato", "table_continued": "Tabella {0} (continua)",
+        "section": "Sezione", "subsection": "Sottosezione", "item": "Paragrafo", "subitem": "Sottoparagrafo", "untitled": "Senza titolo",
         "appendix_letters": LATIN_LETTERS,
         "language_name": "italiano",
+    },
+    "sk": {
+        "goal": "Cieľ práce", "introduction": "Úvod", "conclusions": "Záver", "contents": "Obsah",
+        "references": "Zoznam použitej literatúry", "references_course": "Zoznam použitej literatúry",
+        "abbreviations": "Zoznam skratiek a značiek", "appendix": "Príloha",
+        "abstract": "Abstrakt", "section_conclusions": "Zhrnutie kapitoly",
+        "figure": "Obrázok", "table": "Tabuľka", "listing": "Výpis", "table_continued": "Pokračovanie tabuľky {0}",
+        "section": "Kapitola", "subsection": "Podkapitola", "item": "Časť", "subitem": "Podčasť", "untitled": "Bez názvu",
+        "appendix_letters": LATIN_LETTERS,
+        "language_name": "slovenčina",
     },
 }
 
 # Word / hyphenation language of the text
-WORD_LANG = {"uk": "uk-UA", "en": "en-US", "it": "it-IT"}
+WORD_LANG = {"uk": "uk-UA", "en": "en-US", "it": "it-IT", "sk": "sk-SK"}
 
 
 @dataclass(frozen=True)
@@ -92,6 +106,8 @@ class Layout:
     toc_upper: bool = True       # ЗМІСТ repeats the capitals of section headings
     formula_where_indent: bool = True   # «де …» under a formula at the paragraph indent
     hyphenation: bool = True     # LaTeX may hyphenate words
+    appendix_upper: bool = True  # «ДОДАТОК А» when headings are in capitals; else «Додаток А»
+    keywords_sorted: bool = False  # the abstract's key words in alphabetical order
 
     @property
     def text_width_mm(self) -> float:
@@ -117,7 +133,8 @@ def layout_of(profile: "format_profiles.ProfileData") -> Layout:
     return Layout(spec.font_pt, spec.line_spacing, tuple(_mm(m) for m in spec.margins_mm), spec.indent_cm,
                   spec.justify, spec.h1_upper, spec.h1_align, spec.sub_indent, spec.h3_italic, spec.caption_sep,
                   spec.table_caption_align, spec.page_number, spec.code_pt, spec.table_pt, spec.hint_pt,
-                  spec.reference_format, spec.toc_upper, spec.formula_where_indent, spec.hyphenation)
+                  spec.reference_format, spec.toc_upper, spec.formula_where_indent, spec.hyphenation,
+                  spec.appendix_upper, spec.keywords_sorted)
 
 
 LAYOUTS = {name: layout_of(profile) for name, profile in format_profiles.PRESETS.items()}
@@ -129,9 +146,19 @@ class DocLocale:
     standard: str                  # the profile's family when the report has a profile of its own
     custom: Optional["format_profiles.ProfileData"] = field(default=None, compare=False, hash=False)
 
-    @property
+    @cached_property
     def text(self) -> dict:
-        return TEXT[self.language]
+        """The words of the language; a profile may name the abbreviations list and the reference list its own
+        way (ProfileData.titles) — the reference list then has that name for every kind of work."""
+        own = self.custom.titles.get(self.language) if self.custom else None
+        if not own:
+            return TEXT[self.language]
+        words = dict(TEXT[self.language])
+        if own.get("abbreviations"):
+            words["abbreviations"] = own["abbreviations"]
+        if own.get("references"):
+            words["references"] = words["references_course"] = own["references"]
+        return words
 
     @property
     def profile(self) -> "format_profiles.ProfileData":
@@ -150,6 +177,10 @@ class DocLocale:
         """«Рисунок 1.2 – Назва», «Figura 1.2: Titolo», «Table 3. Results»."""
         label = f"{self.text[kind]} {number}"
         return f"{label}{self.layout.caption_sep}{title}" if title else label
+
+    def continued(self, number) -> str:
+        """«Продовження таблиці 1.2» — above the part of a table on the next page."""
+        return self.text["table_continued"].format(number)
 
     def reference(self, n: int, text: str) -> str:
         return self.layout.reference_format.format(n=n, text=text)
@@ -202,6 +233,7 @@ def public_locales() -> dict:
             "sub_indent": l.sub_indent, "h3_italic": l.h3_italic, "caption_sep": l.caption_sep,
             "table_caption_align": l.table_caption_align, "page_number": l.page_number,
             "code_pt": l.code_pt, "table_pt": l.table_pt, "reference_format": l.reference_format,
+            "appendix_upper": l.appendix_upper, "keywords_sorted": l.keywords_sorted,
         } for name, l in LAYOUTS.items()},
         # the built-in profiles, whole (layout + the rules of each kind of work)
         "presets": format_profiles.public_presets(),

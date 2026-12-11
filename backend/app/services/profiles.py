@@ -2,18 +2,19 @@
 
 A profile is what a methodology (методичка) says about formatting: the page, headings,
 captions, page numbers and, for each kind of work, the rules of its structure. The three
-built-in profiles reproduce the formatting standards MLGR always had (services/locale.py:
-ДСТУ, Italian conventions, APA-like); a user's own profiles live in the database (FormatProfile)
+built-in profiles reproduce the formatting standards of services/locale.py (ДСТУ, Italian
+conventions, APA-like, Slovak conventions); a user's own profiles live in the database (FormatProfile)
 and start as a copy of one of them.
 
 The words of a document (headings, captions) still come from its language; a profile only
 says how they are laid out. `family` picks the title page set and whether the Ukrainian
 course-work task sheet exists (ДСТУ only)."""
+import re
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-Family = Literal["dstu", "it", "intl"]
+Family = Literal["dstu", "it", "intl", "sk"]
 KINDS = ("lab", "essay", "course", "thesis")
 
 
@@ -40,6 +41,8 @@ class LayoutSpec(BaseModel):
     toc_upper: bool = True                                    # ЗМІСТ repeats the capitals of section headings
     formula_where_indent: bool = True                         # «де …» under a formula at the paragraph indent
     hyphenation: bool = True                                  # words may be hyphenated (LaTeX; Word and PDF never do)
+    appendix_upper: bool = False                              # «ДОДАТОК А» (with h1_upper); else «Додаток А» (ДСТУ 3008:2015)
+    keywords_sorted: bool = False                             # key words of the abstract in alphabetical order
 
     @field_validator("margins_mm")
     @classmethod
@@ -65,9 +68,21 @@ class KindRules(BaseModel):
     page_number_pt: Optional[int] = Field(default=None, ge=8, le=20)       # overrides the font size
     tight_headings: bool = False   # no blank lines between two headings that follow each other
     references_title: Optional[Literal["references", "references_course"]] = None   # else the kind's own
+    # with numbers_from_body: the first front page that does carry a number (the abstract, the contents)
+    numbers_start: Literal["body", "contents", "abstract"] = "body"
+    abstract_english: bool = False  # a thesis not in English: an ABSTRACT in English after its own abstract
+
+
+# the titles of structural elements a methodology names its own way: language -> element -> title
+TITLE_KEYS = ("abbreviations", "references")
 
 
 Status = Literal["applied", "check", "planned", "student", "manual", "info"]
+
+# what an instruction the text checker covers says (services/text_check.py)
+CHECKER_HOW = "Перевіряється: кнопка «Перевірити» в картці «Перевірка тексту» редактора знайде такі місця й покаже їх."
+# ...and what it said while the checker was only planned; profiles and readings saved then still have it
+_CHECKER_PLANNED = "Буде в перевірці тексту (наступний етап): MLGR знайде такі місця й попередить."
 
 
 class Instruction(BaseModel):
@@ -84,6 +99,73 @@ class Instruction(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     status: Status
     how: str = Field(default="", max_length=600)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _checker_is_here(cls, value):
+        """Saved while the text checker was planned: «Буде в перевірці тексту…» — now it checks."""
+        if isinstance(value, dict):
+            value = upgrade_instruction(value)
+        return value
+
+
+# what was planned and MLGR does now (a methodology's reading: methodology_import.ADDED)
+ADDED_HOW = {
+    "heading_level4": "Кнопка «+ Підпункт» у пункті додає четвертий рівень (1.1.1.1); до змісту підпункти не входять.",
+    "figure_legend": "Поле «Пояснення під рисунком» у картці рисунка: дані стануть під рисунком, над його назвою.",
+    "table_continuation": "Де таблиця переходить на наступну сторінку, над її частиною стає «Продовження таблиці N», "
+                          "шапка повторюється.",
+    "formula_unnumbered": "Номер окремої формули вимикає кнопка з номером біля неї; формули без посилань покаже "
+                          "перевірка тексту.",
+    "nested_lists": "Глибші рівні переліку отримують відступ ще на один абзацний відступ.",
+    "abbreviations_columns": "Скорочення стають за абеткою (спершу українські, потім латиницею) у два стовпці.",
+    "pdf_appendix": "Кнопка «Вставити PDF-документ» у додатку: кожна сторінка документа — окрема сторінка додатка, "
+                    "нумерація наскрізна.",
+    "units_nbsp": "Між числом і позначенням одиниці (5 кг, 20 °C) документ сам ставить нерозривний пробіл; пробіл, "
+                  "якого бракує, покаже перевірка тексту.",
+}
+# ...and what readings saved while they were planned say
+_WAS_PLANNED = {
+    "Четвертий рівень нумерації (1.1.1.1) буде додано.": "heading_level4",
+    "Окреме поле для пояснювальних даних рисунка буде додано.": "figure_legend",
+    "Напис «Продовження таблиці …» буде додано; поки його можна вписати у Word.": "table_continuation",
+    "Можливість не нумерувати окрему формулу буде додано.": "formula_unnumbered",
+    "Вкладені переліки з власними відступами буде додано.": "nested_lists",
+    "Сортування скорочень за абеткою і два стовпці буде додано.": "abbreviations_columns",
+    "Вставлення готового документа (PDF) як додатка буде додано.": "pdf_appendix",
+}
+_UPGRADES = {_CHECKER_PLANNED: ("check", CHECKER_HOW),
+             **{old: ("applied", ADDED_HOW[name]) for old, name in _WAS_PLANNED.items()}}
+
+
+def upgrade_instruction(item: dict) -> dict:
+    """An instruction saved as "planned" for what MLGR does or checks now (alone, or as «Правило: …» of a
+    sentence with several rules) gets the status it has now; one that waits for something else stays planned."""
+    if item.get("status") != "planned":
+        return item
+    how = str(item.get("how") or "")
+    from app.services.profile_library import WAS_PLANNED   # a profile made from the library before
+    if how.strip() in WAS_PLANNED:
+        now = WAS_PLANNED[how.strip()]
+        return {**item, "status": now.status, "how": now.how}
+    for old, (status, new) in _UPGRADES.items():
+        at = how.find(old)
+        if at == -1:
+            continue
+        before = how[:at].strip()
+        if before and not before.startswith("Правило:"):
+            return item
+        return {**item, "status": status, "how": how.replace(old, new)}
+    return item
+
+
+def upgrade(data):
+    """A stored profile or reading as JSON, its instructions brought up to date (for showing it)."""
+    source = data.get("source") if isinstance(data, dict) else None
+    if not isinstance(source, dict) or not isinstance(source.get("instructions"), list):
+        return data
+    instructions = [upgrade_instruction(i) if isinstance(i, dict) else i for i in source["instructions"]]
+    return {**data, "source": {**source, "instructions": instructions}}
 
 
 class Source(BaseModel):
@@ -104,6 +186,37 @@ class ProfileData(BaseModel):
     layout: LayoutSpec
     kinds: dict[Literal["lab", "essay", "course", "thesis"], KindRules]
     source: Optional[Source] = None
+    # «Перелік умовних позначень, символів, одиниць, скорочень і термінів» instead of the standard's words
+    titles: dict[Literal["uk", "en", "it", "sk"], dict[Literal["abbreviations", "references"], str]] = Field(
+        default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _appendix_word(cls, value):
+        """A profile saved before appendix_upper existed printed «ДОДАТОК А»: it keeps doing so
+        when its methodology writes the word in capitals; otherwise «Додаток А», as ДСТУ 3008:2015."""
+        if not isinstance(value, dict) or not isinstance(value.get("layout"), dict) \
+                or "appendix_upper" in value["layout"]:
+            return value
+        source = value.get("source")
+        items = (source.get("instructions") if isinstance(source, dict) else None) or []
+        texts = " ".join(str(i.get("text", "")) + " " + str(i.get("how", "")) for i in items if isinstance(i, dict))
+        if re.search(r"\bДОДАТОК\b", texts):
+            value = {**value, "layout": {**value["layout"], "appendix_upper": True}}
+        return value
+
+    @field_validator("titles")
+    @classmethod
+    def _titles(cls, value):
+        """Empty titles are the standard's own; a title is one line of at most 200 characters."""
+        out = {}
+        for language, titles in value.items():
+            kept = {k: " ".join(t.split()) for k, t in titles.items() if t and t.strip()}
+            if any(len(t) > 200 for t in kept.values()):
+                raise ValueError("Назва елемента — до 200 символів")
+            if kept:
+                out[language] = kept
+        return out
 
     @field_validator("kinds", mode="before")
     @classmethod
@@ -159,6 +272,17 @@ PRESETS: dict[str, ProfileData] = {
                           justify=False, h1_upper=False, h1_align="center", sub_indent=False, h3_italic=True,
                           caption_sep=". ", table_caption_align="left", page_number="top-right",
                           code_pt=10, table_pt=11, hint_pt=9, reference_format="[{n}] {text}"),
+        kinds={"lab": KindRules(**_LAB), "essay": KindRules(**_ESSAY), "course": KindRules(**_COURSE),
+               "thesis": KindRules(**_COURSE)},
+    ),
+    # Slovak universities: every one has its own smernica; these are the values most of them share
+    "sk": ProfileData(
+        family="sk",
+        layout=LayoutSpec(font_pt=12, line_spacing=1.5, margins_mm=(25, 20, 25, 35), indent_cm=1.0,
+                          justify=True, h1_upper=False, h1_align="left", sub_indent=False, h3_italic=False,
+                          caption_sep=": ", table_caption_align="left", page_number="bottom-center",
+                          code_pt=10, table_pt=11, hint_pt=9, reference_format="[{n}] {text}",
+                          toc_upper=False, formula_where_indent=False),
         kinds={"lab": KindRules(**_LAB), "essay": KindRules(**_ESSAY), "course": KindRules(**_COURSE),
                "thesis": KindRules(**_COURSE)},
     ),

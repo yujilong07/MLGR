@@ -44,6 +44,12 @@ def test_title_page():
     assert "рівень вищої освіти: другий (магістерський)" in master
     english = [el.get("text") for el in resolve_title_page(_report(language="en", meta={"degree": "master"}))]
     assert "MASTER’S THESIS" in english and "Degree: Master" in english
+    slovak = [el.get("text") for el in resolve_title_page(_report(
+        language="sk", standard="sk", meta={"degree": "master", "program": "Aplikovaná informatika",
+                                            "specialty": "Informatika"}))]
+    assert "DIPLOMOVÁ PRÁCA" in slovak and "Študijný program: Aplikovaná informatika" in slovak
+    assert "Študijný odbor: Informatika" in slovak and "Školiteľka: доц. Іваненко І. І." in slovak
+    assert course_pages.degree_line(_report(language="sk")) == "Študijný stupeň: prvý (bakalársky)"
 
 
 def test_counts_line():
@@ -54,6 +60,9 @@ def test_counts_line():
     assert line(report, {"pages": 12, "sources": 22, "appendices": 3}) == "Кваліфікаційна робота: 12 с., 22 джерела, 3 додатки."
     assert line(report, {"pages": 9}) == "Кваліфікаційна робота: 9 с."                  # no «с..»
     assert line(report, {"pages": 1, "sources": 11, "appendices": 21}).endswith("11 джерел, 21 додаток.")
+    slovak = _report(language="sk", standard="sk")
+    assert line(slovak, {"pages": 52, "tables": 1, "figures": 3, "sources": 25, "appendices": 2}) == \
+        "Záverečná práca: 52 s., 1 tabuľka, 3 obrázky, 25 zdrojov, 2 prílohy."
     assert work_counts(report) == {"figures": 0, "tables": 2, "sources": 3, "appendices": 1}
 
 

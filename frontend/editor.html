@@ -2,14 +2,14 @@
 <html lang="uk">
 <head>
   <meta charset="UTF-8">
-  <script src="i18n-dict.js?v=7"></script>
-  <script src="i18n.js?v=2"></script>
+  <script src="i18n-dict.js?v=15"></script>
+  <script src="i18n.js?v=3"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0b0b0c" media="(prefers-color-scheme: dark)">
   <title>Редактор — MLGR</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=19">
+  <link rel="stylesheet" href="style.css?v=26">
 </head>
 <body>
 <div class="app-layout">
@@ -109,6 +109,7 @@
                   <option value="uk">Українська</option>
                   <option value="en">English</option>
                   <option value="it">Italiano</option>
+                  <option value="sk">Slovenčina</option>
                 </select>
               </div>
               <div class="form-group">
@@ -118,6 +119,7 @@
                     <option value="dstu">ДСТУ 3008:2015 (Україна)</option>
                     <option value="it">Італія (університети)</option>
                     <option value="intl">Міжнародне (APA)</option>
+                    <option value="sk">Словаччина (університети)</option>
                     <optgroup label="Методички" id="lib-profiles"></optgroup>
                     <optgroup label="Мої профілі" id="own-profiles"></optgroup>
                     <option value="copy" hidden>Профіль цього звіту</option>
@@ -260,6 +262,10 @@
                 <input id="m-keywords" type="text" placeholder="маршрутизація, транспортна задача, оптимізація"></div>
               <div class="form-group"><label for="m-abstract">Реферат (анотація) <span class="text-muted">— об’єкт, мета, методи, результати; рядок обсягу (с., табл., рис., джерел, додатків) MLGR допише сам</span></label>
                 <textarea id="m-abstract" rows="4" placeholder="Об’єкт дослідження – ... Мета роботи – ... Методи дослідження – ... Отримані результати ..."></textarea></div>
+              <div class="form-group"><label for="m-keywords_en">Ключові слова англійською <span class="text-muted">— якщо методичка вимагає реферат і англійською</span></label>
+                <input id="m-keywords_en" type="text" placeholder="routing, transportation problem, optimization"></div>
+              <div class="form-group"><label for="m-abstract_en">Реферат англійською (ABSTRACT) <span class="text-muted">— стане окремою сторінкою після реферату</span></label>
+                <textarea id="m-abstract_en" rows="4" placeholder="Object of research – ... Purpose of the work – ... Research methods – ... Results ..."></textarea></div>
             </div>
             <div class="form-group ua-only">
               <label for="m-doc_code">Позначення документа <span class="text-muted">— якщо вимагає кафедра</span></label>
@@ -394,6 +400,21 @@
           </div>
         </section>
 
+        <section class="card check-card">
+          <div class="panel-head">
+            <h2 class="panel-title">Перевірка тексту</h2>
+            <button id="btn-check" class="btn btn-secondary btn-sm" type="button"
+                    title="Знайти місця, що не відповідають правилам методички">Перевірити</button>
+          </div>
+          <div class="panel-body">
+            <p id="check-hint" class="text-sm text-muted">
+              Числа й одиниці, десяткова кома, знаки =, &lt;, &gt;, переліки, назви розділів, посилання на рисунки,
+              таблиці, формули й джерела. MLGR лише показує місця — текст правите ви.
+            </p>
+            <div id="check-result" class="check-result"></div>
+          </div>
+        </section>
+
         <section class="card">
           <div class="panel-head">
             <h2 class="panel-title">Висновки</h2>
@@ -430,6 +451,6 @@
   </main>
 </div>
 
-<script src="app.js?v=19"></script>
+<script src="app.js?v=28"></script>
 </body>
 </html>

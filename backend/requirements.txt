@@ -16,6 +16,8 @@ openai==3.60.0
 python-docx==1.2.0
 # methodologies uploaded as PDF: their text (services/methodology_text.py)
 pypdf==7.3.1
+# a PDF document as an appendix: its pages drawn as images (pdfium, no system packages)
+pypdfium2==5.15.2
 # 70.x: URLFetcher API used in pdf_builder
 weasyprint==70.0
 structlog==26.1.0

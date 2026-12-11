@@ -14,7 +14,11 @@ A qualification work (кваліфікаційна, дипломна робот�
     degree           "bachelor" (default) | "master"
     program          освітня програма; head (завідувач кафедри), norm_control (нормоконтроль)
     abstract, keywords   РЕФЕРАТ: its text and the key words; the counts line is made here
+    abstract_en, keywords_en   the same in English (ABSTRACT after the РЕФЕРАТ), when the methodology wants it
 The task sheet of a thesis counts as one page (it is one sheet, printed on both sides)."""
+
+import re
+import unicodedata
 
 from app.services import locale as doc_locale
 
@@ -51,6 +55,22 @@ def wants_toc(report) -> bool:
     return not report_meta(report).get("no_toc")
 
 
+def numbers_start(report) -> str:
+    """Where page numbers begin when the front pages carry none (KindRules.numbers_from_body): "body" (after
+    ЗМІСТ), "contents" (ЗМІСТ is numbered) or "abstract" (РЕФЕРАТ and ЗМІСТ are). "body" otherwise."""
+    loc = doc_locale.of_report(report)
+    kind = getattr(report, "kind", "lab") or "lab"
+    rules = loc.kind_rules(kind if kind in ("lab", "essay", "course", "thesis") else "lab")
+    if not rules.numbers_from_body:
+        return "body"
+    start = rules.numbers_start
+    if start == "abstract" and not is_thesis(report):
+        start = "contents"
+    if start == "contents" and not wants_toc(report):
+        start = "body"
+    return start
+
+
 def wants_task_sheet(report) -> bool:
     """The task sheet and calendar plan follow the Ukrainian course-project methodology:
     Ukrainian ДСТУ works only."""
@@ -63,13 +83,16 @@ _COURSE_TITLES = {
     "en": {"work": ("COURSE PAPER", "(title of the paper)"), "project": ("COURSE PROJECT", "(title of the project)")},
     "it": {"work": ("ELABORATO DEL CORSO", "(titolo dell’elaborato)"),
            "project": ("PROGETTO DEL CORSO", "(titolo del progetto)")},
+    "sk": {"work": ("SEMESTRÁLNA PRÁCA", "(názov práce)"), "project": ("SEMESTRÁLNY PROJEKT", "(názov projektu)")},
 }
 
 
 _THESIS_TITLES = {
     "en": {"bachelor": "BACHELOR’S THESIS", "master": "MASTER’S THESIS"},
     "it": {"bachelor": "TESI DI LAUREA", "master": "TESI DI LAUREA MAGISTRALE"},
+    "sk": {"bachelor": "BAKALÁRSKA PRÁCA", "master": "DIPLOMOVÁ PRÁCA"},
 }
+_THESIS_HINT = {"it": "(titolo della tesi)", "sk": "(názov práce)"}
 _DEGREE_UK = {"bachelor": "перший (бакалаврський)", "master": "другий (магістерський)"}
 _DEGREE_EN = {"bachelor": "Bachelor", "master": "Master"}
 
@@ -85,6 +108,9 @@ def degree_line(report) -> str:
         return f"рівень вищої освіти: {_DEGREE_UK[degree(report)]}"
     if language == "it":
         return "Laurea magistrale" if degree(report) == "master" else "Laurea triennale"
+    if language == "sk":
+        return "Študijný stupeň: druhý (inžiniersky, magisterský)" if degree(report) == "master" \
+            else "Študijný stupeň: prvý (bakalársky)"
     return f"Degree: {_DEGREE_EN[degree(report)]}"
 
 
@@ -93,7 +119,7 @@ def course_words(report) -> dict:
     if is_thesis(report):
         if language in _THESIS_TITLES:
             title = _THESIS_TITLES[language][degree(report)]
-            hint = "(titolo della tesi)" if language == "it" else "(title of the thesis)"
+            hint = _THESIS_HINT.get(language, "(title of the thesis)")
             return {"title": title, "task_title": title, "genitive": "", "noun": "", "finished": "",
                     "topic_hint": hint}
         return {"title": "КВАЛІФІКАЦІЙНА РОБОТА", "task_title": "НА КВАЛІФІКАЦІЙНУ РОБОТУ",
@@ -194,11 +220,16 @@ def _plural_uk(n: int, one: str, few: str, many: str) -> str:
     return few if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else many
 
 
-def abstract_counts_line(report, counts: dict) -> str:
+def _plural_sk(n: int, one: str, few: str, many: str) -> str:
+    """1 tabuľka, 2–4 tabuľky, 5 tabuliek (and 0)."""
+    return one if n == 1 else few if 2 <= n <= 4 else many
+
+
+def abstract_counts_line(report, counts: dict, language: str = "") -> str:
     """«Кваліфікаційна робота: 75 с., 8 табл., 15 рис., 45 джерел, 1 додаток.» (ДСТУ 3008:2015: the
     volume, figures, tables, sources, appendices). counts: pages, tables, figures, sources, appendices;
     a count of none is left out, the pages never."""
-    language = doc_locale.of_report(report).language
+    language = language or doc_locale.of_report(report).language
     pages, tables, figures = counts.get("pages", 0), counts.get("tables", 0), counts.get("figures", 0)
     sources, appendices = counts.get("sources", 0), counts.get("appendices", 0)
     if language == "uk":
@@ -213,6 +244,12 @@ def abstract_counts_line(report, counts: dict) -> str:
         parts += [f"{figures} {'figura' if figures == 1 else 'figure'}"] if figures else []
         parts += [f"{sources} {'fonte' if sources == 1 else 'fonti'}"] if sources else []
         parts += [f"{appendices} {'appendice' if appendices == 1 else 'appendici'}"] if appendices else []
+    elif language == "sk":
+        head, parts = "Záverečná práca", [f"{pages} s."]
+        parts += [f"{tables} {_plural_sk(tables, 'tabuľka', 'tabuľky', 'tabuliek')}"] if tables else []
+        parts += [f"{figures} {_plural_sk(figures, 'obrázok', 'obrázky', 'obrázkov')}"] if figures else []
+        parts += [f"{sources} {_plural_sk(sources, 'zdroj', 'zdroje', 'zdrojov')}"] if sources else []
+        parts += [f"{appendices} {_plural_sk(appendices, 'príloha', 'prílohy', 'príloh')}"] if appendices else []
     else:
         head, parts = "Thesis", [f"{pages} p."]
         parts += [f"{tables} table{'s' if tables != 1 else ''}"] if tables else []
@@ -223,12 +260,48 @@ def abstract_counts_line(report, counts: dict) -> str:
     return line if line.endswith(".") else line + "."      # «… 12 с.», not «12 с..»
 
 
-def abstract_keywords(report) -> str:
-    """The key words in capitals, as ДСТУ 3008:2015 wants them."""
-    words = " ".join(str(report_meta(report).get("keywords") or "").split())
+_UK_ALPHABET = "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя"
+
+
+def _alphabetical(word: str, language: str) -> tuple:
+    """A key word's place in the alphabet of its language: Ukrainian letters in their own order (і, ї, є, ґ
+    are not where Unicode puts them), before Latin ones; accents do not count; case, apostrophes and hyphens
+    neither."""
+    key = []
+    for ch in word.casefold():
+        if language == "uk" and ch in _UK_ALPHABET:
+            key.append((0, _UK_ALPHABET.index(ch), 0))
+        elif ch.isalnum():
+            base = unicodedata.normalize("NFD", ch)[0]
+            key.append((1 if base.isascii() else 2, ord(base), ord(ch)))
+    return tuple(key)
+
+
+def abstract_keywords(report, english: bool = False) -> str:
+    """The key words in capitals, as ДСТУ 3008:2015 wants them; in alphabetical order when the methodology
+    says so (LayoutSpec.keywords_sorted), then separated by commas."""
+    words = " ".join(str(report_meta(report).get("keywords_en" if english else "keywords") or "").split())
+    loc = doc_locale.of_report(report)
+    if words and loc.layout.keywords_sorted:
+        items = [w.strip().rstrip(".").strip() for w in re.split(r"[,;]", words)]
+        language = "en" if english else loc.language
+        words = ", ".join(sorted((w for w in items if w), key=lambda w: _alphabetical(w, language)))
     return words.upper()
 
 
-def abstract_paragraphs(report) -> list[str]:
-    text = str(report_meta(report).get("abstract") or "")
+def abstract_paragraphs(report, english: bool = False) -> list[str]:
+    text = str(report_meta(report).get("abstract_en" if english else "abstract") or "")
     return [line.strip() for line in text.replace("\r\n", "\n").split("\n") if line.strip()]
+
+
+def english_abstract(report) -> bool:
+    """An ABSTRACT in English after the thesis's own РЕФЕРАТ: when the methodology wants it
+    (KindRules.abstract_english) or the student wrote one; never for a thesis in English."""
+    if not is_thesis(report):
+        return False
+    loc = doc_locale.of_report(report)
+    if loc.language == "en":
+        return False
+    meta = report_meta(report)
+    written = any(str(meta.get(k) or "").strip() for k in ("abstract_en", "keywords_en"))
+    return loc.kind_rules("thesis").abstract_english or written

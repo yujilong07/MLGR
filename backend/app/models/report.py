@@ -60,6 +60,10 @@ class ReportImage(SQLModel, table=True):
     section_path : str
     # order of the figures inside one section (lower first)
     position : int = Field(default=0)
+    # explanatory data of the figure: under it, above «Рисунок N – Назва» (ДСТУ 3008:2015)
+    legend : str = Field(default="", max_length=2000)
+    # a page of a document inserted as an appendix (a PDF): a page of its own, no caption, not a figure
+    full_page : bool = Field(default=False)
     created_at : datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
