@@ -257,7 +257,7 @@ const DOC_UK = {
   listing: 'Лістинг', section: 'Розділ', subsection: 'Підрозділ', item: 'Пункт', subitem: 'Підпункт', untitled: 'Без назви',
   appendix_letters: APPENDIX_LETTERS,
 };
-const DSTU_LAYOUT = { font_pt: 14, caption_sep: ' – ', h1_upper: true, reference_format: '{n}. {text}' };
+const DSTU_LAYOUT = { font_pt: 14, caption_sep: ' – ', h1_upper: true, appendix_upper: false, reference_format: '{n}. {text}' };
 const DEFAULT_STANDARD = { uk: 'dstu', en: 'intl', it: 'it', sk: 'sk' };
 const STANDARDS = ['dstu', 'it', 'intl', 'sk'];
 const DATE_LOCALE = { uk: 'uk-UA', en: 'en-GB', it: 'it-IT', sk: 'sk-SK' };
@@ -280,7 +280,7 @@ function docLocale(doc = {}) {
     lang, std, T, Y, rules, ua: lang === 'uk' && std === 'dstu',
     up: text => (Y.h1_upper ? String(text).toUpperCase() : String(text)),
     // «ДОДАТОК А», or «Додаток А» (LayoutSpec.appendix_upper, ДСТУ 3008:2015)
-    appUp: text => (Y.h1_upper && Y.appendix_upper !== false ? String(text).toUpperCase() : String(text)),
+    appUp: text => (Y.h1_upper && Y.appendix_upper ? String(text).toUpperCase() : String(text)),
     cap: (kind, n, title) => `${T[kind]} ${n}${title ? Y.caption_sep + title : ''}`,
     ref: (n, text) => Y.reference_format.replace('{n}', n).replace('{text}', text),
     // attributes of an A4 sheet: the profile's numbers as CSS variables, its switches as classes
@@ -297,7 +297,7 @@ function docLocale(doc = {}) {
         Y.h3_italic && 'h3-italic', Y.table_caption_align === 'center' && 'tcap-center',
         Y.table_caption_align === 'indent' && 'tcap-indent', !Y.justify && 'text-left',
         Y.formula_where_indent === false && 'where-flush', r.tight_headings && 'tight',
-        Y.appendix_upper === false && 'app-plain',
+        !Y.appendix_upper && 'app-plain',
         r.spaced_blocks && 'spaced'].filter(Boolean).join(' ');
       return { style, cls };
     },
@@ -2434,7 +2434,7 @@ function itemBodyHtml(path, item, ctx) {
           ${!String(path).includes('.') && sections[Number(path)]?.appendix ? `
           <div class="doc-row">
             <button type="button" class="btn btn-ghost btn-sm" data-doc-upload="${path}"
-                    title="Документ із самостійним значенням: його сторінки підуть після аркуша «ДОДАТОК» і продовжать нумерацію">
+                    title="Документ із самостійним значенням: його сторінки підуть після аркуша «Додаток» і продовжать нумерацію">
               ${ICONS.file} Вставити PDF-документ</button>
             <span class="text-sm text-muted">Сторінки документа стануть окремими сторінками додатка, з номерами</span>
             <input type="file" id="fd-${id}" accept="application/pdf,.pdf" style="display:none" data-doc-input="${path}">
@@ -3642,7 +3642,7 @@ function tourSteps() {
     { target: () => visible('#sections-container .upload-zone'), title: 'Рисунки',
       body: 'Перетягніть скріншоти — вони стануть «Рисунок 1 – …». Підпис і порядок змінюються на картці, клік відкриває перегляд.' },
     { target: () => visible('#appendix-card .panel-head'), title: 'Додатки',
-      body: 'Код програми, великі таблиці, креслення — у додатки: ДОДАТОК А, Б, … кожен з нової сторінки, з нумерацією А.1 всередині.' },
+      body: 'Код програми, великі таблиці, креслення — у додатки: Додаток А, Б, … кожен з нової сторінки, з нумерацією А.1 всередині.' },
     { target: '#mode-seg', title: latex ? 'Ви в режимі LaTeX' : 'Форма або LaTeX',
       body: latex ? 'Увесь вміст тут — код LaTeX. Він зберігається сам, а документ збирається з нього так само, як із форми.'
                   : 'Якщо вам зручніше LaTeX — перемкніться: увесь вміст стане кодом. Кнопка «.tex» угорі дасть архів для Overleaf.' },

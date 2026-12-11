@@ -47,6 +47,24 @@ def test_appendix_word_in_small_letters(tmp_path):
     assert ">ДОДАТОК А<br>Код програми</h1>" in build_report_html(econ)
 
 
+
+def test_appendix_word_by_default_and_in_old_profiles():
+    """ДСТУ 3008:2015 writes «Додаток А»: so do the built-in ДСТУ preset and a profile saved before
+    the switch existed, unless its methodology writes «ДОДАТОК» in capitals."""
+    from app.services.profiles import PRESETS
+    assert PRESETS["dstu"].layout.appendix_upper is False
+    plain = _report(standard="dstu")
+    assert "ДОДАТОК А" not in build_report_html(plain) and "Додаток А" in build_report_html(plain)
+
+    old = LIBRARY["nure-econ-2022"]["data"].model_dump(mode="json")
+    del old["layout"]["appendix_upper"]
+    assert ProfileData.model_validate(old).layout.appendix_upper is True      # its 14.2: «ДОДАТОК»
+    old["source"]["instructions"] = [i for i in old["source"]["instructions"]
+                                     if "ДОДАТОК" not in i["text"] + i["how"]]
+    assert ProfileData.model_validate(old).layout.appendix_upper is False
+    del old["source"]
+    assert ProfileData.model_validate(old).layout.appendix_upper is False
+
 def test_own_titles_of_structural_elements(tmp_path):
     report = _thesis("nure-sp-master-2021")
     texts = [p.text for p in Document(build_report_docx(report, out_dir=str(tmp_path))).paragraphs]

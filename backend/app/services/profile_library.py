@@ -333,7 +333,8 @@ LIBRARY: dict[str, dict] = {
                               justify=True, h1_upper=True, h1_align="center", sub_indent=True, h3_italic=False,
                               caption_sep=" – ", table_caption_align="indent", page_number="top-right",
                               code_pt=12, table_pt=12, hint_pt=10, reference_format="{n}. {text}",
-                              toc_upper=False, formula_where_indent=False, hyphenation=False),
+                              toc_upper=False, formula_where_indent=False, hyphenation=False,
+                              appendix_upper=True),       # 14.2: слово «ДОДАТОК»
             kinds={k: KindRules(**_NURE_KIND) for k in ("lab", "essay", "course", "thesis")},
             source=Source(
                 title="Методичні вказівки до оформлення контрольних, курсових та кваліфікаційних робіт (проєктів) "
