@@ -1161,6 +1161,14 @@ code.math-src { font: 0.85em var(--mono); color: var(--fg-2); background: var(--
 .dv-f-math { grid-column: 2; overflow-x: auto; }
 .dv-f-math .katex-display { margin: 0; }
 .dv-f-no { grid-column: 3; text-align: right; }
+/* a formula of several lines: rows aligned at &, the number at the level of the last one */
+.dv-f-rows { width: 100%; border-collapse: collapse; }
+.dv-f-rows td { padding: 0; border: 0; vertical-align: baseline; white-space: nowrap; }
+.dv-f-rows tr + tr td { padding-top: 3pt; }
+.dv-f-rows .fs { width: 50%; }
+.dv-f-rows .fl { text-align: right; }
+.dv-f-rows .fr { text-align: left; }
+.dv-f-rows .fc { text-align: center; }
 .dv-f-empty { color: #a1a1aa; font-style: italic; }
 .dv-f-src {
   display: none; margin: 4px auto 0; width: fit-content; min-width: 40%; max-width: 100%;

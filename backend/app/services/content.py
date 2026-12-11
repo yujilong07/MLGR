@@ -41,6 +41,61 @@ def formula_numbered(block: dict) -> bool:
     return block.get("numbered", True) is not False
 
 
+# A formula of several lines: rows split at \\, a row's parts at & (aligned: the first part
+# right-aligned, the rest after the alignment point). Its number stands at the level of the last
+# row (methodology: «у багаторядкових — на рівні останнього рядка»), so the builders draw the rows
+# themselves. Mirrored in frontend/app.js (formulaRows).
+_ROWS_ENV = re.compile(r"\\begin\{(aligned|gathered|split|align\*?|gather\*?|multline\*?|eqnarray\*?)\}"
+                       r"(?:\[[^\]]*\])?(.*)\\end\{\1\}", re.S)
+_ENV_MARK = re.compile(r"\\(begin|end)\{[^{}]*\}")
+
+
+def _split_top(text: str, sep: str) -> list[str]:
+    """text split at sep ("\\\\" or "&") outside braces and inner environments (cases, matrix…)."""
+    parts, depth, start, i = [], 0, 0, 0
+    while i < len(text):
+        env = _ENV_MARK.match(text, i)
+        if env:
+            depth += 1 if env.group(1) == "begin" else -1
+            i = env.end()
+        elif text.startswith("\\\\", i):
+            i += 2
+            if sep == "\\\\" and depth == 0:
+                parts.append(text[start:i - 2])
+                space = re.match(r"\s*\[[^\]]*\]", text[i:])          # \\[4pt]
+                i = start = i + (space.end() if space else 0)
+        elif text[i] == "\\":
+            i += 2                                                    # \& \{ \} and commands
+        else:
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+            elif text[i] == "&" and sep == "&" and depth == 0:
+                parts.append(text[start:i])
+                start = i + 1
+            i += 1
+    parts.append(text[start:])
+    return parts
+
+
+def formula_rows(latex: str) -> list[list[str]] | None:
+    """[[left, right], …] (aligned) or [[row], …]; None for a formula of one line."""
+    text = (latex or "").strip()
+    env = _ROWS_ENV.fullmatch(text)
+    rows = [row.strip() for row in _split_top(env.group(2) if env else text, "\\\\")]
+    rows = [row for row in rows if row]
+    if len(rows) < 2:
+        return None
+    cells = [[cell.strip() for cell in _split_top(row, "&")] for row in rows]
+    if all(len(row) == 1 for row in cells):
+        return cells
+    # the parts after the first & run on after the alignment point: further pairs (alignat) a \quad apart
+    def rest(parts):
+        return "".join((r" \quad " if k % 2 else " ") + part if k else part for k, part in enumerate(parts))
+    return [[row[0], rest(row[1:])] if len(row) > 1 else ["", row[0]] for row in cells]
+
+
 def block_is_empty(block: dict) -> bool:
     if block["type"] == "table":
         return not any((c or "").strip() for row in table_rows(block) for c in row)

@@ -161,10 +161,59 @@ function ensureKatex() {
 }
 
 // HTML for one formula; before KaTeX has loaded (or offline) the LaTeX source is shown
+// the rows of a multi-line formula on their baselines (as the PDF draws them), the number on the last
+function formulaRowsHtml(latex, number) {
+  const rows = formulaRows(latex);
+  if (!rows) return '';
+  const part = (tex, cls) => `<td class="${cls}">${tex ? mathHtml(`\\displaystyle ${tex}`) : ''}</td>`;
+  return `<table class="dv-f-rows">${rows.map((row, k) => `<tr><td class="fs"></td>${
+    row.length === 2 ? part(row[0], 'fl') + part(row[1] && `{}${row[1]}`, 'fr') : part(row[0], 'fc')
+  }<td class="fs dv-f-no">${k === rows.length - 1 ? number : ''}</td></tr>`).join('')}</table>`;
+}
+
 function mathHtml(latex, display = false) {
   if (!latex?.trim()) return '';
   if (!window.katex) return `<code class="math-src">${esc(latex)}</code>`;
   return window.katex.renderToString(latex, { displayMode: display, throwOnError: false, strict: 'ignore', output: 'html' });
+}
+
+// A formula of several lines: rows split at \\, a row's parts at & — [[left, right], …] (aligned)
+// or [[row], …]; null for one line. Mirror of backend content.formula_rows: its number stands
+// at the level of the last line
+const ROWS_ENV = /^\\begin\{(aligned|gathered|split|align\*?|gather\*?|multline\*?|eqnarray\*?)\}(?:\[[^\]]*\])?([\s\S]*)\\end\{\1\}$/;
+function splitTop(text, sep) {
+  const parts = []; let depth = 0, start = 0, i = 0;
+  while (i < text.length) {
+    const env = /^\\(begin|end)\{[^{}]*\}/.exec(text.slice(i));
+    if (env) { depth += env[1] === 'begin' ? 1 : -1; i += env[0].length; continue; }
+    if (text.startsWith('\\\\', i)) {
+      i += 2;
+      if (sep === '\\\\' && depth === 0) {
+        parts.push(text.slice(start, i - 2));
+        const space = /^\s*\[[^\]]*\]/.exec(text.slice(i));          // \\[4pt]
+        i = start = i + (space ? space[0].length : 0);
+      }
+      continue;
+    }
+    if (text[i] === '\\') { i += 2; continue; }
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}') depth--;
+    else if (text[i] === '&' && sep === '&' && depth === 0) { parts.push(text.slice(start, i)); start = i + 1; }
+    i++;
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+function formulaRows(latex) {
+  const text = (latex || '').trim();
+  const env = ROWS_ENV.exec(text);
+  const rows = splitTop(env ? env[2] : text, '\\\\').map(r => r.trim()).filter(Boolean);
+  if (rows.length < 2) return null;
+  const cells = rows.map(r => splitTop(r, '&').map(c => c.trim()));
+  if (cells.every(r => r.length === 1)) return cells;
+  // further pairs (alignat) a \quad apart
+  const rest = parts => parts.map((p, k) => k ? (k % 2 ? ' \\quad ' : ' ') + p : p).join('');
+  return cells.map(r => r.length > 1 ? [r[0], rest(r.slice(1))] : ['', r[0]]);
 }
 
 // "$x$" in text: the same rule as the server (\$ is a literal dollar)
@@ -4101,7 +4150,8 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
           }).join('')}</tr>`).join('')}</table></div>`;
       } else {
         html += `<div class="dv-blk dv-formula">${del}
-          <div class="dv-f-row"><span></span><span class="dv-f-math">${mathHtml(b.latex, true) || (editable ? '<span class="dv-f-empty">формула</span>' : '')}</span><span class="dv-f-no">${b.numbered === false ? '' : `(${ctx.sec}.${++ctx.c.formula})`}</span></div>
+          ${formulaRowsHtml(b.latex, b.numbered === false ? '' : `(${ctx.sec}.${++ctx.c.formula})`)
+            || `<div class="dv-f-row"><span></span><span class="dv-f-math">${mathHtml(b.latex, true) || (editable ? '<span class="dv-f-empty">формула</span>' : '')}</span><span class="dv-f-no">${b.numbered === false ? '' : `(${ctx.sec}.${ctx.c.formula})`}</span></div>`}
           ${editable ? `<code class="dv-f-src" ${editAttr(bind, 'LaTeX формули, напр. \\frac{a}{b}')}>${esc(b.latex)}</code>` : ''}
         </div>`;
       }

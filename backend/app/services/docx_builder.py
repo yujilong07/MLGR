@@ -13,8 +13,8 @@ import math
 import os
 
 from app.services import locale as doc_locale
-from app.services.content import bind_units, extra_indents, split_inline
-from app.services.math_render import FormulaError, latex_to_omml
+from app.services.content import bind_units, extra_indents, formula_rows, split_inline
+from app.services.math_render import FormulaError, latex_to_omml, latex_to_svg
 from app.services.report_outline import (
     Abbreviations, Figure, Formula, Heading, Listing, References, Table, Text,
     doc_style, is_where_line, iter_report_blocks, table_key, text_lines, work_counts,
@@ -629,8 +629,21 @@ def add_paragraph_text(document, text, where_flush=False):
     return paragraph
 
 
+def _math_width_mm(latex):
+    """About how wide a formula is in the document (measured on its SVG drawing)."""
+    try:
+        return latex_to_svg(latex)[1] * 25.4 / 96 * _layout().font_pt / 14
+    except FormulaError:
+        return len(latex) * 2.0
+
+
 def add_formula(document, latex, number, spaced=True):
-    """Display formula: centred, its number "(2.1)" at the right margin (методичка)."""
+    """Display formula: centred, its number "(2.1)" at the right margin (методичка). A formula
+    of several lines is a paragraph per line, the number on the last one; aligned lines (&) are
+    set by a right tab stop at the alignment point and a left one just after it."""
+    rows = formula_rows(latex)
+    if rows:
+        return _add_formula_rows(document, rows, number, spaced)
     p = document.add_paragraph()
     fmt = p.paragraph_format
     fmt.first_line_indent = Cm(0)
@@ -643,6 +656,45 @@ def add_formula(document, latex, number, spaced=True):
     _append_math(p, latex)
     if number:
         set_font(p.add_run(f"\t({number})"))
+    return p
+
+
+def _add_formula_rows(document, rows, number, spaced):
+    centre = _layout().text_width_mm / 2
+    aligned = len(rows[0]) == 2
+    if aligned:       # the block is centred as a whole, as LaTeX does: the point sits off-centre
+        left = max(_math_width_mm(row[0]) for row in rows if row[0]) if any(row[0] for row in rows) else 0
+        right = max(_math_width_mm(row[1]) for row in rows if row[1]) if any(row[1] for row in rows) else 0
+        # the space LaTeX puts before a relation (5 mu ≈ 0.28 em); Word would show an empty {} as a box
+        gap = 0.28 * _layout().font_pt * 25.4 / 72
+        point = min(max(centre + (left - right - gap) / 2, 10), _layout().text_width_mm - 20)
+    p = None
+    for k, row in enumerate(rows):
+        last = k == len(rows) - 1
+        p = document.add_paragraph()
+        fmt = p.paragraph_format
+        fmt.first_line_indent = Cm(0)
+        fmt.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        fmt.space_before = (Pt(_line_pt()) if spaced else Pt(6)) if k == 0 else Pt(3)
+        fmt.space_after = (Pt(_line_pt()) if spaced else Pt(6)) if last else Pt(0)
+        fmt.keep_with_next = not last                     # the lines stay on one page
+        if aligned:
+            fmt.tab_stops.add_tab_stop(Mm(point), WD_TAB_ALIGNMENT.RIGHT)
+            fmt.tab_stops.add_tab_stop(Mm(point + gap), WD_TAB_ALIGNMENT.LEFT)
+        else:
+            fmt.tab_stops.add_tab_stop(Mm(centre), WD_TAB_ALIGNMENT.CENTER)
+        fmt.tab_stops.add_tab_stop(_text_width(), WD_TAB_ALIGNMENT.RIGHT)
+        set_font(p.add_run("\t"))
+        if aligned:
+            if row[0]:
+                _append_math(p, row[0])
+            set_font(p.add_run("\t"))
+            if row[1]:
+                _append_math(p, row[1])
+        else:
+            _append_math(p, row[0])
+        if last and number:
+            set_font(p.add_run(f"\t({number})"))
     return p
 
 

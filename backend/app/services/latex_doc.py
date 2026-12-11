@@ -16,7 +16,7 @@ import re
 import zipfile
 
 from app.services.content import (
-    MAX_DEPTH, abbreviation_rows, bind_units, children, extra_indents, formula_numbered, item_blocks, main_and_appendices, split_inline, table_header_rows, table_rows,
+    MAX_DEPTH, abbreviation_rows, bind_units, children, extra_indents, formula_numbered, formula_rows, item_blocks, main_and_appendices, split_inline, table_header_rows, table_rows,
 )
 from app.services import locale as doc_locale
 from app.services.report_outline import doc_style, is_essay, is_where_line, section_conclusions, text_lines
@@ -71,8 +71,7 @@ def _blocks_to_latex(item, figures, where_flush=False) -> list[str]:
             code = block["code"].replace("\r\n", "\n").rstrip("\n")
             out.append(f"\\begin{{lstlisting}}[language={lang}]\n{code}\n\\end{{lstlisting}}")
         elif kind == "formula" and (block.get("latex") or "").strip():
-            env = "equation" if formula_numbered(block) else "equation*"
-            out.append(f"\\begin{{{env}}}\n  {block['latex'].strip()}\n\\end{{{env}}}")
+            out.append(_formula_to_latex(block))
         elif kind == "table":
             out.append(_table_to_latex(block))
         previous = kind
@@ -169,6 +168,21 @@ def to_latex_body(report, images=None) -> str:
         for idx, section in appendices:
             parts += _item_to_latex(section, str(idx), 1, by_path)
     return "\n\n".join(parts) + "\n"
+
+
+def _formula_to_latex(block: dict) -> str:
+    """equation; a formula of several lines is align (at &) or gather with its number on the
+    last line only (methodology: «у багаторядкових — на рівні останнього рядка»)."""
+    numbered = formula_numbered(block)
+    rows = formula_rows(block["latex"])
+    if not rows:
+        env = "equation" if numbered else "equation*"
+        return f"\\begin{{{env}}}\n  {block['latex'].strip()}\n\\end{{{env}}}"
+    env = ("align" if len(rows[0]) == 2 else "gather") + ("" if numbered else "*")
+    lines = [" & ".join(row) for row in rows]
+    body = " \\\\\n  ".join(line + (" \\nonumber" if numbered and k < len(lines) - 1 else "")
+                              for k, line in enumerate(lines))
+    return f"\\begin{{{env}}}\n  {body}\n\\end{{{env}}}"
 
 
 # ── LaTeX -> structure ───────────────────────────────────────────────────────
@@ -561,8 +575,13 @@ class _Parser:
                 body = source[pos:close] if close != -1 else source[pos:]
                 pos = close + len(f"\\end{{{env}}}") if close != -1 else len(source)
                 if env in _MATH_ENVS:
-                    # equation* (and \notag) is a formula without a number
-                    numbered = not env.endswith("*") and env != "displaymath" and not re.search(r"\\(nonumber|notag)\b", body)
+                    # equation* (and \notag) is a formula without a number; in align / gather /
+                    # eqnarray \nonumber drops the number of one line, so a line left without it numbers the formula
+                    tags = len(re.findall(r"\\(?:nonumber|notag)\b", body))
+                    lines = len([row for row in formula_rows(f"\\begin{{aligned}}{body}\\end{{aligned}}") or [body]])
+                    per_line = env.startswith(("align", "gather", "eqnarray"))
+                    numbered = (not env.endswith("*") and env != "displaymath"
+                                and (tags == 0 or per_line and tags < lines))
                     latex = re.sub(r"\\(label|nonumber|notag)(\{[^{}]*\})?", "", body).strip()
                     if env.startswith(("align", "eqnarray")) or "\\\\" in latex and env.startswith(("gather", "multline")):
                         latex = f"\\begin{{aligned}}{latex}\\end{{aligned}}"
