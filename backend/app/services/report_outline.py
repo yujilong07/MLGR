@@ -104,7 +104,7 @@ class Text:
     at: str = ""
 
 
-WHERE_WORDS = ("де", "where", "dove")
+WHERE_WORDS = ("де", "where", "dove", "kde")
 
 
 def is_where_line(line: str) -> bool:

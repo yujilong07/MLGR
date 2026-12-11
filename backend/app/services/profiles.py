@@ -2,8 +2,8 @@
 
 A profile is what a methodology (методичка) says about formatting: the page, headings,
 captions, page numbers and, for each kind of work, the rules of its structure. The three
-built-in profiles reproduce the formatting standards MLGR always had (services/locale.py:
-ДСТУ, Italian conventions, APA-like); a user's own profiles live in the database (FormatProfile)
+built-in profiles reproduce the formatting standards of services/locale.py (ДСТУ, Italian
+conventions, APA-like, Slovak conventions); a user's own profiles live in the database (FormatProfile)
 and start as a copy of one of them.
 
 The words of a document (headings, captions) still come from its language; a profile only
@@ -13,7 +13,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-Family = Literal["dstu", "it", "intl"]
+Family = Literal["dstu", "it", "intl", "sk"]
 KINDS = ("lab", "essay", "course", "thesis")
 
 
@@ -231,6 +231,17 @@ PRESETS: dict[str, ProfileData] = {
                           justify=False, h1_upper=False, h1_align="center", sub_indent=False, h3_italic=True,
                           caption_sep=". ", table_caption_align="left", page_number="top-right",
                           code_pt=10, table_pt=11, hint_pt=9, reference_format="[{n}] {text}"),
+        kinds={"lab": KindRules(**_LAB), "essay": KindRules(**_ESSAY), "course": KindRules(**_COURSE),
+               "thesis": KindRules(**_COURSE)},
+    ),
+    # Slovak universities: every one has its own smernica; these are the values most of them share
+    "sk": ProfileData(
+        family="sk",
+        layout=LayoutSpec(font_pt=12, line_spacing=1.5, margins_mm=(25, 20, 25, 35), indent_cm=1.0,
+                          justify=True, h1_upper=False, h1_align="left", sub_indent=False, h3_italic=False,
+                          caption_sep=": ", table_caption_align="left", page_number="bottom-center",
+                          code_pt=10, table_pt=11, hint_pt=9, reference_format="[{n}] {text}",
+                          toc_upper=False, formula_where_indent=False),
         kinds={"lab": KindRules(**_LAB), "essay": KindRules(**_ESSAY), "course": KindRules(**_COURSE),
                "thesis": KindRules(**_COURSE)},
     ),

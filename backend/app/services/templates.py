@@ -19,7 +19,8 @@ A new institution type or language (e.g. English) is a new entry here.
 
 The templates below TEMPLATES are for ДСТУ works in Ukrainian. Other combinations of the
 report's formatting standard and language (services/locale.py) have sets of their own,
-"<prefix><level>_<kind>": ДСТУ in English, the Italian frontespizio, an APA-style title page."""
+"<prefix><level>_<kind>": ДСТУ in English, the Italian frontespizio, an APA-style title page,
+the Slovak titulný list."""
 import re
 from datetime import datetime
 
@@ -28,7 +29,7 @@ from app.services.course_pages import course_words, degree_line, report_meta_val
 
 MINISTRY_UA = "Міністерство освіти і науки України"
 MINISTRY = {"uk": MINISTRY_UA, "en": "Ministry of Education and Science of Ukraine",
-            "it": "Ministry of Education and Science of Ukraine"}
+            "it": "Ministry of Education and Science of Ukraine", "sk": "Ministry of Education and Science of Ukraine"}
 
 # Report fields a title page may show (the browser preview makes them editable in place)
 FIELDS = ("ministry", "institution", "city", "faculty", "department", "discipline", "title",
@@ -214,6 +215,16 @@ _IT_WORDS = {
 _IT_SCHOOL_WORDS = {
     "student_word": {"of": "student", "m": "Alunno:", "f": "Alunna:", "pl": "Alunni:"},
     "teacher_word": {"of": "teacher", "m": "Docente:", "f": "Docente:"},
+}
+
+_SK_WORDS = {
+    "student_word": {"of": "student", "m": "Vypracoval:", "f": "Vypracovala:", "pl": "Vypracovali:"},
+    "teacher_word": {"of": "teacher", "m": "Vyučujúci:", "f": "Vyučujúca:"},
+    "supervisor_word": {"of": "teacher", "m": "Školiteľ:", "f": "Školiteľka:"},
+}
+_SK_SCHOOL_WORDS = {
+    "student_word": {"of": "student", "m": "Vypracoval:", "f": "Vypracovala:", "pl": "Vypracovali:"},
+    "teacher_word": {"of": "teacher", "m": "Učiteľ:", "f": "Učiteľka:"},
 }
 
 # Kind labels on the title page
@@ -449,15 +460,68 @@ def _apa(lang):
     }
 
 
+def _titulny_list():
+    """Slovak title page (titulný list), as the smernice of Slovak universities draw it: the
+    university and faculty on top, the title and the kind of work in the middle, the study
+    programme, department and supervisor below, the place and year with the author at the bottom."""
+    def uni(kind, label, supervisor=False):
+        who = "{supervisor_word}" if supervisor else "{teacher_word}"
+        return {"name": f"Titulný list — {kind}", "level": "university", "kind": kind, "words": _SK_WORDS,
+                "title_page": [
+                    {"t": "line", "text": "{institution}", "size": 14, "bold": True},
+                    {"t": "line", "text": "{faculty}", "bold": True, "optional": True},
+                    {"t": "blank", "n": 6},
+                    {"t": "line", "text": "{title}", "size": 16, "bold": True},
+                    {"t": "line", "text": label, "size": 14},
+                    {"t": "push"},
+                    {"t": "line", "text": "Predmet: {discipline}", "align": "left", "optional": True},
+                    {"t": "line", "text": "Študijný program: {program}", "align": "left", "optional": True},
+                    *([{"t": "line", "text": "Študijný odbor: {specialty}", "align": "left", "optional": True}]
+                      if kind == "thesis" else []),
+                    {"t": "line", "text": "Školiace pracovisko: {department}", "align": "left", "optional": True},
+                    {"t": "line", "text": f"{who} {{teacher_position}} {{teacher}}", "align": "left", "optional": True},
+                    {"t": "blank", "n": 2},
+                    {"t": "columns", "left": ["{city_year}"], "right": ["{student_word}", "{students}",
+                                                                        {"text": "{group}", "optional": True}]},
+                ]}
+
+    def school(kind, label):
+        return {"name": f"Titulný list — škola, {kind}", "level": "school", "kind": kind, "words": _SK_SCHOOL_WORDS,
+                "title_page": [
+                    {"t": "line", "text": "{institution}", "size": 14, "bold": True},
+                    {"t": "blank", "n": 7},
+                    {"t": "line", "text": "{title}", "size": 16, "bold": True},
+                    {"t": "line", "text": label, "size": 14},
+                    {"t": "line", "text": "Predmet: {discipline}", "optional": True},
+                    {"t": "push"},
+                    {"t": "columns",
+                     "left": ["{teacher_word}", "{teacher}", "", "{city_year}"],
+                     "right": ["{student_word}", "{students}", {"text": "Trieda: {group}", "optional": True}]},
+                ]}
+
+    return {
+        "university_lab": uni("lab", "Protokol z laboratórneho cvičenia"),
+        "university_essay": uni("essay", "Seminárna práca"),
+        "university_course": uni("course", "{course_title}"),        # «SEMESTRÁLNA PRÁCA», as the smernice
+        "university_thesis": uni("thesis", "{course_title}", supervisor=True),
+        "school_lab": school("lab", "Laboratórna práca"),
+        "school_essay": school("essay", "Seminárna práca"),
+    }
+
+
 # "<prefix><level>_<kind>": the Ukrainian ДСТУ set has no prefix
 _SETS = {"dstu_en_": _dstu_en(), "it_it_": _frontespizio("it"), "it_en_": _frontespizio("en"),
-         "intl_en_": _apa("en"), "intl_it_": _apa("it")}
+         "intl_en_": _apa("en"), "intl_it_": _apa("it"), "sk_sk_": _titulny_list()}
 for _prefix, _templates in _SETS.items():
     for _tid, _tpl in _templates.items():
         TEMPLATES[_prefix + _tid] = _tpl
 
 
 def template_prefix(language: str, standard: str) -> str:
+    if language == "sk" and standard != "dstu":
+        return "sk_sk_"                  # Slovak words: the Slovak titulný list
+    if standard == "sk":                 # Slovak layout in another language
+        return "sk_sk_" if language == "uk" else "intl_it_" if language == "it" else "intl_en_"
     if standard == "dstu":
         return "" if language == "uk" else "dstu_en_"
     if standard == "it":
@@ -524,6 +588,28 @@ INSTITUTIONS_IT = [
 ]
 
 
+# Slovak universities for the "institution" field of a Slovak-standard report
+INSTITUTIONS_SK = [
+    ("Univerzita Komenského v Bratislave", "Bratislava"),
+    ("Slovenská technická univerzita v Bratislave", "Bratislava"),
+    ("Ekonomická univerzita v Bratislave", "Bratislava"),
+    ("Technická univerzita v Košiciach", "Košice"),
+    ("Univerzita Pavla Jozefa Šafárika v Košiciach", "Košice"),
+    ("Žilinská univerzita v Žiline", "Žilina"),
+    ("Slovenská poľnohospodárska univerzita v Nitre", "Nitra"),
+    ("Univerzita Konštantína Filozofa v Nitre", "Nitra"),
+    ("Univerzita Mateja Bela v Banskej Bystrici", "Banská Bystrica"),
+    ("Technická univerzita vo Zvolene", "Zvolen"),
+    ("Prešovská univerzita v Prešove", "Prešov"),
+    ("Trnavská univerzita v Trnave", "Trnava"),
+    ("Univerzita sv. Cyrila a Metoda v Trnave", "Trnava"),
+    ("Trenčianska univerzita Alexandra Dubčeka v Trenčíne", "Trenčín"),
+    ("Katolícka univerzita v Ružomberku", "Ružomberok"),
+    ("Univerzita J. Selyeho", "Komárno"),
+    ("Paneurópska vysoká škola", "Bratislava"),
+]
+
+
 def template_id(report) -> str:
     loc = doc_locale.of_report(report)
     prefix = template_prefix(loc.language, loc.standard)
@@ -545,6 +631,7 @@ def public_templates() -> dict:
             "dstu": [{"name": n, "city": c} for n, c in INSTITUTIONS],
             "it": [{"name": n, "city": c} for n, c in INSTITUTIONS_IT],
             "intl": [],
+            "sk": [{"name": n, "city": c} for n, c in INSTITUTIONS_SK],
         },
         "ministry_default": MINISTRY_UA,
         "ministry_by_language": MINISTRY,

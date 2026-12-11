@@ -57,12 +57,13 @@ _ESSAY_INTRO_PROMPT = (
 )
 
 
-# ── English and Italian documents ────────────────────────────────────────────
+# ── English, Italian and Slovak documents ────────────────────────────────────────────
 # The Ukrainian prompts above are tuned and stay as they are; documents in another language
 # get the same instructions in English, with the answer required in the document's language.
 _RULE = {
     "en": "Write ONLY in English.",
     "it": "Scrivi ESCLUSIVAMENTE in italiano (write ONLY in Italian).",
+    "sk": "Píš VÝLUČNE po slovensky, spisovnou slovenčinou (write ONLY in Slovak).",
 }
 _PLAIN = " Plain continuous text without Markdown: no **, #, `, tables or bullet lists."
 
@@ -122,6 +123,7 @@ _PROMPTS = {
 _CONCLUSION_EXAMPLE = {
     "en": ', e.g. "In the course of this laboratory work, ..."',
     "it": ", ad es. «Nel corso dell’esperienza di laboratorio è stato...»",
+    "sk": ", napr. „V rámci laboratórneho cvičenia bolo...“",
 }
 
 
@@ -157,7 +159,7 @@ _KIND_NAMES_EN = {"lab": "laboratory / practical work", "essay": "essay",
 
 def _language(report) -> str:
     language = getattr(report, "language", "uk") or "uk"
-    return language if language in ("uk", "en", "it") else "uk"
+    return language if language in ("uk", "en", "it", "sk") else "uk"
 
 
 def _labels(report) -> dict:

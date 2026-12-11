@@ -222,7 +222,9 @@ def _language(text: str) -> str:
     cyrillic = len(re.findall(r"[а-яіїєґ]", sample))
     if cyrillic > len(sample) / 10:
         return "uk"
-    return "it" if len(re.findall(r"\b(della|delle|che|sono|il|la)\b", sample)) > 20 else "en"
+    if len(re.findall(r"\b(della|delle|che|sono|il|la)\b", sample)) > 20:
+        return "it"
+    return "sk" if len(re.findall(r"\b(je|sa|na|ktor\w+|alebo|práce)\b", sample)) > 20 else "en"
 
 
 def read(text: str, title: str = "") -> tuple[dict, list[dict]]:

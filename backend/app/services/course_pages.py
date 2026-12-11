@@ -63,13 +63,16 @@ _COURSE_TITLES = {
     "en": {"work": ("COURSE PAPER", "(title of the paper)"), "project": ("COURSE PROJECT", "(title of the project)")},
     "it": {"work": ("ELABORATO DEL CORSO", "(titolo dell’elaborato)"),
            "project": ("PROGETTO DEL CORSO", "(titolo del progetto)")},
+    "sk": {"work": ("SEMESTRÁLNA PRÁCA", "(názov práce)"), "project": ("SEMESTRÁLNY PROJEKT", "(názov projektu)")},
 }
 
 
 _THESIS_TITLES = {
     "en": {"bachelor": "BACHELOR’S THESIS", "master": "MASTER’S THESIS"},
     "it": {"bachelor": "TESI DI LAUREA", "master": "TESI DI LAUREA MAGISTRALE"},
+    "sk": {"bachelor": "BAKALÁRSKA PRÁCA", "master": "DIPLOMOVÁ PRÁCA"},
 }
+_THESIS_HINT = {"it": "(titolo della tesi)", "sk": "(názov práce)"}
 _DEGREE_UK = {"bachelor": "перший (бакалаврський)", "master": "другий (магістерський)"}
 _DEGREE_EN = {"bachelor": "Bachelor", "master": "Master"}
 
@@ -85,6 +88,9 @@ def degree_line(report) -> str:
         return f"рівень вищої освіти: {_DEGREE_UK[degree(report)]}"
     if language == "it":
         return "Laurea magistrale" if degree(report) == "master" else "Laurea triennale"
+    if language == "sk":
+        return "Študijný stupeň: druhý (inžiniersky, magisterský)" if degree(report) == "master" \
+            else "Študijný stupeň: prvý (bakalársky)"
     return f"Degree: {_DEGREE_EN[degree(report)]}"
 
 
@@ -93,7 +99,7 @@ def course_words(report) -> dict:
     if is_thesis(report):
         if language in _THESIS_TITLES:
             title = _THESIS_TITLES[language][degree(report)]
-            hint = "(titolo della tesi)" if language == "it" else "(title of the thesis)"
+            hint = _THESIS_HINT.get(language, "(title of the thesis)")
             return {"title": title, "task_title": title, "genitive": "", "noun": "", "finished": "",
                     "topic_hint": hint}
         return {"title": "КВАЛІФІКАЦІЙНА РОБОТА", "task_title": "НА КВАЛІФІКАЦІЙНУ РОБОТУ",
@@ -194,6 +200,11 @@ def _plural_uk(n: int, one: str, few: str, many: str) -> str:
     return few if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else many
 
 
+def _plural_sk(n: int, one: str, few: str, many: str) -> str:
+    """1 tabuľka, 2–4 tabuľky, 5 tabuliek (and 0)."""
+    return one if n == 1 else few if 2 <= n <= 4 else many
+
+
 def abstract_counts_line(report, counts: dict) -> str:
     """«Кваліфікаційна робота: 75 с., 8 табл., 15 рис., 45 джерел, 1 додаток.» (ДСТУ 3008:2015: the
     volume, figures, tables, sources, appendices). counts: pages, tables, figures, sources, appendices;
@@ -213,6 +224,12 @@ def abstract_counts_line(report, counts: dict) -> str:
         parts += [f"{figures} {'figura' if figures == 1 else 'figure'}"] if figures else []
         parts += [f"{sources} {'fonte' if sources == 1 else 'fonti'}"] if sources else []
         parts += [f"{appendices} {'appendice' if appendices == 1 else 'appendici'}"] if appendices else []
+    elif language == "sk":
+        head, parts = "Záverečná práca", [f"{pages} s."]
+        parts += [f"{tables} {_plural_sk(tables, 'tabuľka', 'tabuľky', 'tabuliek')}"] if tables else []
+        parts += [f"{figures} {_plural_sk(figures, 'obrázok', 'obrázky', 'obrázkov')}"] if figures else []
+        parts += [f"{sources} {_plural_sk(sources, 'zdroj', 'zdroje', 'zdrojov')}"] if sources else []
+        parts += [f"{appendices} {_plural_sk(appendices, 'príloha', 'prílohy', 'príloh')}"] if appendices else []
     else:
         head, parts = "Thesis", [f"{pages} p."]
         parts += [f"{tables} table{'s' if tables != 1 else ''}"] if tables else []

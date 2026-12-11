@@ -1,4 +1,4 @@
-/* MLGR — interface language: Ukrainian (the language the pages are written in), English, Italian.
+/* MLGR — interface language: Ukrainian (the language the pages are written in), English, Italian, Slovak.
 
    The pages and app.js are written in Ukrainian. For another language every Ukrainian text node and
    attribute is looked up by its Ukrainian text in the dictionary (i18n-dict.js) — while the page is
@@ -12,7 +12,7 @@
    Loaded in <head> before anything else, so nothing shows up in Ukrainian first. */
 (function () {
   'use strict';
-  const LANGS = { uk: 'Українська', en: 'English', it: 'Italiano' };
+  const LANGS = { uk: 'Українська', en: 'English', it: 'Italiano', sk: 'Slovenčina' };
   const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
   const write = (key, value) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
 
@@ -21,6 +21,7 @@
       const code = String(tag).slice(0, 2).toLowerCase();
       if (code === 'uk' || code === 'ru' || code === 'be') return 'uk';
       if (code === 'it') return 'it';
+      if (code === 'sk' || code === 'cs') return 'sk';
       if (code === 'en') return 'en';
     }
     return 'en';
@@ -33,7 +34,7 @@
   const api = window.i18n = {
     lang,
     names: LANGS,
-    locale: { uk: 'uk-UA', en: 'en-GB', it: 'it-IT' }[lang],
+    locale: { uk: 'uk-UA', en: 'en-GB', it: 'it-IT', sk: 'sk-SK' }[lang],
     missing: new Set(),            // Ukrainian text met without a translation (for checking coverage)
     t: text => text,
     set(next) {
@@ -67,7 +68,7 @@
   /* ── dictionary ── */
   const CYR = /[А-Яа-яІіЇїЄєҐґ]/;
   const norm = s => String(s).replace(/\s+/g, ' ').trim();
-  const column = lang === 'en' ? 1 : 2;
+  const column = { en: 1, it: 2, sk: 3 }[lang];     // a row without this language: English
   const exact = new Map();
   const patterns = [];
   for (const row of (window.MLGR_DICT || [])) {

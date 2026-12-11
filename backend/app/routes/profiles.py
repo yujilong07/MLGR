@@ -22,7 +22,8 @@ from app.services.profiles import PRESETS, snapshot
 
 profiles_router = APIRouter()
 MAX_PROFILES_PER_USER = int(os.getenv("MAX_PROFILES_PER_USER", "50"))
-PRESET_NAMES = {"dstu": "ДСТУ 3008:2015 (Україна)", "it": "Італія (університети)", "intl": "Міжнародне (APA)"}
+PRESET_NAMES = {"dstu": "ДСТУ 3008:2015 (Україна)", "it": "Італія (університети)", "intl": "Міжнародне (APA)",
+                "sk": "Словаччина (університети)"}
 
 
 def own_profile(session: Session, profile_id: int, user: User) -> FormatProfile:

@@ -26,7 +26,7 @@ DAILY = {
     "verify": int(os.getenv("MAIL_DAILY_VERIFY", "150")),
     "reset": int(os.getenv("MAIL_DAILY_RESET", "120")),
 }
-LANGS = ("uk", "en", "it")
+LANGS = ("uk", "en", "it", "sk")
 
 
 def enabled() -> bool:
@@ -69,6 +69,11 @@ TEXTS = {
                "Imposta una nuova password",
                "Il link vale un’ora e funziona una sola volta. Se non l’hai chiesto tu, ignora "
                "questa e-mail: la password resta la stessa."),
+        "sk": ("Obnovenie hesla do MLGR",
+               "Niekto (dúfame, že vy) požiadal o zmenu hesla k účtu MLGR s touto adresou.",
+               "Nastaviť nové heslo",
+               "Odkaz platí hodinu a funguje iba raz. Ak ste o nič nežiadali, tento e-mail "
+               "ignorujte: heslo zostane rovnaké."),
     },
     "verify": {
         "uk": ("Підтвердьте пошту для MLGR",
@@ -86,6 +91,11 @@ TEXTS = {
                "nessun altro potrà usarlo e potrai sempre reimpostare la password.",
                "Conferma l’e-mail",
                "Il link vale 3 giorni. Se non ti sei registrato a MLGR, ignora questa e-mail."),
+        "sk": ("Potvrďte svoj e-mail pre MLGR",
+               "Táto adresa bola zadaná pri registrácii do MLGR. Potvrďte, že je vaša: nikto iný ju "
+               "tak nebude môcť použiť a vy si vždy budete môcť obnoviť heslo.",
+               "Potvrdiť e-mail",
+               "Odkaz platí 3 dni. Ak ste sa do MLGR neregistrovali, tento e-mail ignorujte."),
     },
 }
 

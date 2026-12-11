@@ -133,6 +133,23 @@ def test_rules_follow_the_language_and_kind():
     assert "numbers" in it and "signs" not in it and "source_order" not in it
 
 
+def test_slovak_references_and_numbers():
+    report = _report([{"title": "Analýza", "blocks": [
+        {"type": "text", "text": "Údaje sú v tabuľke 1.1 a tab. 1.2, hodnota 0.75 podľa vzorca (1.1)."},
+        {"type": "table", "caption": "Prvá", "rows": [["a"], ["1"]]},
+        {"type": "table", "caption": "Druhá", "rows": [["b"], ["2"]]},
+        {"type": "table", "caption": "Tretia", "rows": [["c"], ["3"]]},
+        {"type": "formula", "latex": "a=b"}, {"type": "formula", "latex": "c=d"},
+    ]}], language="sk", standard="sk")
+    by_rule = {}
+    for issue in _found(report):
+        by_rule.setdefault(issue["rule"], []).append(issue)
+    assert [_marked(i) for i in by_rule["numbers"]] == ["0.75"]
+    assert len(by_rule["table_refs"]) == 1 and "1.3" in by_rule["table_refs"][0]["message"]
+    assert len(by_rule["formula_refs"]) == 1 and "1.2" in by_rule["formula_refs"][0]["message"]
+    assert len(by_rule["ref_style"]) == 1
+
+
 def test_a_clean_text_has_no_findings():
     report = _report([{"title": "Аналіз ринку", "blocks": [
         {"type": "text", "text": "Маса 5 кг і частка 45 % при 20 °С; сума 12 500 грн, коефіцієнт 0,75 [1].\n"

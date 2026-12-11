@@ -12,6 +12,10 @@ English but formats by ДСТУ); a new report takes the standard that goes with
           1.5 spacing, 2.5 cm margins, «Figura 1: Titolo», page numbers at the bottom.
     intl  International, APA-like: Times New Roman 12, double spacing, 1 inch margins,
           «Figure 1. Title», left-aligned text.
+    sk    Slovak university conventions (each university has its own smernica; these are the
+          usual values): Times New Roman 12, 1.5 spacing, margins 25/20/25/35 mm (binding on the
+          left), «Obrázok 1: Názov» below a figure, «Tabuľka 1: Názov» above a table, references
+          by STN ISO 690 numbered [1], page numbers at the bottom.
 
 The layout numbers live in format profiles (services/profiles.py): these three standards are
 the built-in profiles, and a report may carry a profile of its own (report.format_profile, a
@@ -27,9 +31,9 @@ from typing import Optional
 
 from app.services import profiles as format_profiles
 
-LANGUAGES = ("uk", "en", "it")
-STANDARDS = ("dstu", "it", "intl")
-DEFAULT_STANDARD = {"uk": "dstu", "en": "intl", "it": "it"}
+LANGUAGES = ("uk", "en", "it", "sk")
+STANDARDS = ("dstu", "it", "intl", "sk")
+DEFAULT_STANDARD = {"uk": "dstu", "en": "intl", "it": "it", "sk": "sk"}
 
 LATIN_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
@@ -65,10 +69,20 @@ TEXT = {
         "appendix_letters": LATIN_LETTERS,
         "language_name": "italiano",
     },
+    "sk": {
+        "goal": "Cieľ práce", "introduction": "Úvod", "conclusions": "Záver", "contents": "Obsah",
+        "references": "Zoznam použitej literatúry", "references_course": "Zoznam použitej literatúry",
+        "abbreviations": "Zoznam skratiek a značiek", "appendix": "Príloha",
+        "abstract": "Abstrakt", "section_conclusions": "Zhrnutie kapitoly",
+        "figure": "Obrázok", "table": "Tabuľka", "listing": "Výpis", "table_continued": "Pokračovanie tabuľky {0}",
+        "section": "Kapitola", "subsection": "Podkapitola", "item": "Časť", "subitem": "Podčasť", "untitled": "Bez názvu",
+        "appendix_letters": LATIN_LETTERS,
+        "language_name": "slovenčina",
+    },
 }
 
 # Word / hyphenation language of the text
-WORD_LANG = {"uk": "uk-UA", "en": "en-US", "it": "it-IT"}
+WORD_LANG = {"uk": "uk-UA", "en": "en-US", "it": "it-IT", "sk": "sk-SK"}
 
 
 @dataclass(frozen=True)
