@@ -937,5 +937,6 @@ window.MLGR_DICT = [
   ["Підтвердьте пошту {0}: відкрийте посилання з листа від MLGR. Так ніхто інший не скористається вашою адресою.", "Confirm your e-mail {0}: open the link in the e-mail from MLGR. That way nobody else can use your address.", "Conferma la tua e-mail {0}: apri il link nell’e-mail di MLGR. Così nessun altro potrà usare il tuo indirizzo.", "Potvrďte svoj e-mail {0}: otvorte odkaz z e-mailu od MLGR. Tak vašu adresu nikto iný nepoužije."],
   ["Надіслати лист ще раз", "Send the e-mail again", "Invia di nuovo l’e-mail", "Poslať e-mail znova"],
   ["Лист надіслано на {0}. Якщо його немає за кілька хвилин, перевірте папку «Спам».", "The e-mail has been sent to {0}. If it is not there in a few minutes, check your spam folder.", "L’e-mail è stata inviata a {0}. Se tra qualche minuto non c’è, controlla la cartella spam.", "E-mail bol odoslaný na {0}. Ak tam o pár minút nie je, pozrite sa do priečinka so spamom."],
-  ["Лист щойно надіслано — зачекайте хвилину", "An e-mail was just sent — wait a minute", "Un’e-mail è appena stata inviata: attendi un minuto", "E-mail bol práve odoslaný: počkajte minútu"]
+  ["Лист щойно надіслано — зачекайте хвилину", "An e-mail was just sent — wait a minute", "Un’e-mail è appena stata inviata: attendi un minuto", "E-mail bol práve odoslaný: počkajte minútu"],
+  ["Сесія завершилась — увійдіть знову", "Your session has ended: please log in again", "La sessione è scaduta: accedi di nuovo", "Relácia sa skončila: prihláste sa znova"]
 ];

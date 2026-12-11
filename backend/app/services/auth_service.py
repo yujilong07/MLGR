@@ -6,7 +6,7 @@ from app.config import settings
 from app.database import get_session
 from app.models.user import User
 from fastapi.security import OAuth2PasswordBearer
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Response, status
 from sqlmodel import Session, select
 
 logger = structlog.get_logger().bind(service="auth")
@@ -38,10 +38,17 @@ STREAM_SCOPE = "stream"
 STREAM_TOKEN_TTL = timedelta(seconds=60)
 
 
+# A session lasts SESSION_TTL after the last renewal: while the user works, a request made in
+# the second half of that time brings a fresh token back in this header, and the page keeps it.
+# So an hour without activity ends the session, but an hour of writing does not.
+SESSION_TTL = timedelta(minutes=60)
+RENEW_HEADER = "X-Session-Token"
+
+
 def session_token(user: User) -> str:
     """The token a user works with after logging in. "v" is the user's token_version: a
     password reset raises it, and every token issued before (on a stolen laptop, say) is refused."""
-    return create_access_token({"email": user.email, "v": user.token_version or 0})
+    return create_access_token({"email": user.email, "v": user.token_version or 0}, SESSION_TTL)
 
 
 def create_stream_token(user: User) -> str:
@@ -70,7 +77,12 @@ def authenticate_token(token: str, session: Session, scope: str | None = None) -
 
 
 def get_current_user(
+    response: Response,
     token: str = Depends(oauth2_scheme),
     session: Session = Depends(get_session)
 ):
-    return authenticate_token(token, session)
+    user = authenticate_token(token, session)
+    left = jwt.get_unverified_claims(token).get("exp", 0) - datetime.now(timezone.utc).timestamp()
+    if left < SESSION_TTL.total_seconds() / 2:
+        response.headers[RENEW_HEADER] = session_token(user)
+    return user

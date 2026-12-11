@@ -67,6 +67,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Session-Token"],     # the renewed session (services/auth_service.py)
 )
 
 app.add_middleware(StripApiPrefix)
