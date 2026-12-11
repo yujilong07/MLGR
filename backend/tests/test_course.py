@@ -73,7 +73,7 @@ def test_course_structure_and_numbering(tmp_path, monkeypatch):
         ("Heading 1", "2 КІНЕМАТИЧНЕ ДОСЛІДЖЕННЯ МЕХАНІЗМІВ"),
         ("Heading 1", "ВИСНОВКИ"),
         ("Heading 1", "ПЕРЕЛІК ДЖЕРЕЛ ПОСИЛАННЯ"),
-        ("Heading 1", "ДОДАТОК А\nКреслення"),
+        ("Heading 1", "Додаток А\nКреслення"),
     ]
     texts = [p.text for p in doc.paragraphs]
     assert "Таблиця 1.1 – Вихідні дані для варіанта 3-3/9" in texts
@@ -81,7 +81,7 @@ def test_course_structure_and_numbering(tmp_path, monkeypatch):
     assert any(t.endswith("(1.1)") for t in texts)
     toc = [p.text for p in doc.paragraphs if p.style.name.startswith("toc ")]
     assert any(t.startswith("1.1.1 Остання група Ассура") for t in toc)
-    assert any(t.startswith("ДОДАТОК А Креслення") for t in toc)
+    assert any(t.startswith("Додаток А Креслення") for t in toc)
 
 
 def test_course_spacing_and_page_setup(tmp_path, monkeypatch):
@@ -142,7 +142,7 @@ def test_course_pdf_html():
     html = build_report_html(_course())
     assert 'class="task"' in html and 'class="plan"' in html
     assert "Таблиця 1.1 – Вихідні дані" in html and "<thead>" in html
-    assert "<h3" in html and "ДОДАТОК А<br>Креслення" in html
+    assert "<h3" in html and "Додаток А<br>Креслення" in html
     assert "margin: 20mm 15mm 20mm 30mm" in html and "font: 12pt" in html
 
 

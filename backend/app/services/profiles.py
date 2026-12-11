@@ -9,6 +9,7 @@ and start as a copy of one of them.
 The words of a document (headings, captions) still come from its language; a profile only
 says how they are laid out. `family` picks the title page set and whether the Ukrainian
 course-work task sheet exists (ДСТУ only)."""
+import re
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -40,7 +41,7 @@ class LayoutSpec(BaseModel):
     toc_upper: bool = True                                    # ЗМІСТ repeats the capitals of section headings
     formula_where_indent: bool = True                         # «де …» under a formula at the paragraph indent
     hyphenation: bool = True                                  # words may be hyphenated (LaTeX; Word and PDF never do)
-    appendix_upper: bool = True                               # «ДОДАТОК А» (with h1_upper); else «Додаток А» (ДСТУ 3008:2015)
+    appendix_upper: bool = False                              # «ДОДАТОК А» (with h1_upper); else «Додаток А» (ДСТУ 3008:2015)
     keywords_sorted: bool = False                             # key words of the abstract in alphabetical order
 
     @field_validator("margins_mm")
@@ -188,6 +189,21 @@ class ProfileData(BaseModel):
     # «Перелік умовних позначень, символів, одиниць, скорочень і термінів» instead of the standard's words
     titles: dict[Literal["uk", "en", "it", "sk"], dict[Literal["abbreviations", "references"], str]] = Field(
         default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _appendix_word(cls, value):
+        """A profile saved before appendix_upper existed printed «ДОДАТОК А»: it keeps doing so
+        when its methodology writes the word in capitals; otherwise «Додаток А», as ДСТУ 3008:2015."""
+        if not isinstance(value, dict) or not isinstance(value.get("layout"), dict) \
+                or "appendix_upper" in value["layout"]:
+            return value
+        source = value.get("source")
+        items = (source.get("instructions") if isinstance(source, dict) else None) or []
+        texts = " ".join(str(i.get("text", "")) + " " + str(i.get("how", "")) for i in items if isinstance(i, dict))
+        if re.search(r"\bДОДАТОК\b", texts):
+            value = {**value, "layout": {**value["layout"], "appendix_upper": True}}
+        return value
 
     @field_validator("titles")
     @classmethod
