@@ -183,8 +183,9 @@ const DOC_UK = {
   appendix_letters: APPENDIX_LETTERS,
 };
 const DSTU_LAYOUT = { font_pt: 14, caption_sep: ' – ', h1_upper: true, reference_format: '{n}. {text}' };
-const DEFAULT_STANDARD = { uk: 'dstu', en: 'intl', it: 'it' };
-const DATE_LOCALE = { uk: 'uk-UA', en: 'en-GB', it: 'it-IT' };
+const DEFAULT_STANDARD = { uk: 'dstu', en: 'intl', it: 'it', sk: 'sk' };
+const STANDARDS = ['dstu', 'it', 'intl', 'sk'];
+const DATE_LOCALE = { uk: 'uk-UA', en: 'en-GB', it: 'it-IT', sk: 'sk-SK' };
 
 // The report's format profile (services/profiles.py): its own copy, or the built-in one of its
 // standard. Until GET /templates has answered there are no presets: the ДСТУ defaults of the CSS.
@@ -192,7 +193,7 @@ function docLocale(doc = {}) {
   const L = DOC_TPL?.locales;
   const lang = DEFAULT_STANDARD[doc.language] ? doc.language : 'uk';
   const own = doc.format_profile?.layout ? doc.format_profile : null;
-  const std = own?.family || (['dstu', 'it', 'intl'].includes(doc.standard) ? doc.standard : DEFAULT_STANDARD[lang]);
+  const std = own?.family || (STANDARDS.includes(doc.standard) ? doc.standard : DEFAULT_STANDARD[lang]);
   const P = own || L?.presets?.[std] || null;
   const T = L?.text?.[lang] || DOC_UK;
   const Y = P?.layout || L?.layouts?.[std] || DSTU_LAYOUT;
@@ -406,7 +407,7 @@ const FIELD_PH = {
   teacher_position: 'посада', work_date: 'дата',
 };
 
-// Datalist of institutions for the formatting standard (Ukrainian or Italian universities);
+// Datalist of institutions for the formatting standard (Ukrainian, Italian or Slovak universities);
 // free text stays allowed
 function institutionOptions(standard = 'dstu') {
   const list = DOC_TPL?.institutions_by_standard?.[standard] ?? (standard === 'dstu' ? DOC_TPL?.institutions : []) ?? [];
@@ -466,7 +467,7 @@ function titlePageHtml(doc, editAttr, editable) {
       if (tpl.words[key]) {
         const of = tpl.words[key].of;
         html += editable && !(of === 'student' && names.length > 1)
-          ? `<button class="dv-gender" data-gender="${of}" title="Натисніть, щоб змінити рід">${esc(word(key))}</button>`
+          ? `<button class="dv-gender" data-gender="${of}" title="${esc(window.i18n?.t?.('Натисніть, щоб змінити рід') ?? 'Натисніть, щоб змінити рід')}">${esc(word(key))}</button>`
           : esc(word(key));
         empty = false;
       } else if (key === 'student' || key === 'students') {
@@ -500,13 +501,20 @@ function titlePageHtml(doc, editAttr, editable) {
     html += esc(text.slice(pos));
     return { html, empty };
   };
-  const visible = (spec, text) => !(spec.optional && /\{\w+\}/.test(text) && fill(text).empty && !editable);
+  // an optional line is dropped when its placeholders are empty; while editing it stays to be filled in,
+  // unless nothing on it is editable here (the study programme comes from the editor form)
+  const editableIn = text => [...text.matchAll(/\{(\w+)\}/g)].some(([, key]) => !(key in computed) && !tpl.words[key]);
+  const visible = (spec, text) => !(spec.optional && /\{\w+\}/.test(text) && fill(text).empty && !(editable && editableIn(text)));
+  // the names field holds paragraphs, and a <p> inside a <p> would split it: such a line is a <div>
+  const para = (html, style = '') => html.includes('dv-names')
+    ? `<div class="dv-p"${style ? ` style="${style}"` : ''}>${html}</div>`
+    : `<p${style ? ` style="${style}"` : ''}>${html}</p>`;
 
   const out = tpl.title_page.map(el => {
     if (el.t === 'line') {
       if (!visible(el, el.text)) return '';
       const style = `text-align:${el.align || 'center'};font-size:${el.size || loc.Y.font_pt}pt;${el.bold ? 'font-weight:bold;' : ''}`;
-      return `<p style="${style}">${fill(el.text).html || '&nbsp;'}</p>`;
+      return para(fill(el.text).html || '&nbsp;', style);
     }
     if (el.t === 'blank') return '<p>&nbsp;</p>'.repeat(el.n);
     if (el.t === 'field') {
@@ -519,7 +527,7 @@ function titlePageHtml(doc, editAttr, editable) {
         const spec = typeof item === 'string' ? { text: item } : item;
         if (!spec.text) return '<p>&nbsp;</p>';
         if (!visible(spec, spec.text)) return '';
-        return `<p>${fill(spec.text).html}</p>`;
+        return para(fill(spec.text).html);
       }).join('');
       return `<div class="dv-sign"><div>${col(el.left)}</div><div>${col(el.right)}</div></div>`;
     }
@@ -541,8 +549,8 @@ function academicYear(workDate) {
 }
 
 /* "Мої дані": defaults for every new report */
-const DOC_LANGUAGE_NAMES = { uk: 'Українська', en: 'English', it: 'Italiano' };
-const DOC_STANDARD_NAMES = { dstu: 'ДСТУ 3008:2015 (Україна)', it: 'Італія (університети)', intl: 'Міжнародне (APA)' };
+const DOC_LANGUAGE_NAMES = { uk: 'Українська', en: 'English', it: 'Italiano', sk: 'Slovenčina' };
+const DOC_STANDARD_NAMES = { dstu: 'ДСТУ 3008:2015 (Україна)', it: 'Італія (університети)', intl: 'Міжнародне (APA)', sk: 'Словаччина (університети)' };
 const PROFILE_FIELDS = ['level', 'language', 'standard', 'ministry', 'institution', 'city', 'faculty', 'department', 'group', 'student_name', 'student_gender'];
 let profileCache = null;
 
@@ -579,9 +587,9 @@ async function openProfileModal() {
         </div>
         <div class="form-row">
           <div class="form-group"><label>Мова документів</label>
-            <select name="language">${['uk', 'en', 'it'].map(l => `<option value="${l}" ${l === pfLang ? 'selected' : ''}>${DOC_LANGUAGE_NAMES[l]}</option>`).join('')}</select></div>
+            <select name="language">${Object.keys(DOC_LANGUAGE_NAMES).map(l => `<option value="${l}" ${l === pfLang ? 'selected' : ''}>${DOC_LANGUAGE_NAMES[l]}</option>`).join('')}</select></div>
           <div class="form-group"><label>Оформлення</label>
-            <select name="standard">${['dstu', 'it', 'intl'].map(s => `<option value="${s}" ${s === pfStd ? 'selected' : ''}>${DOC_STANDARD_NAMES[s]}</option>`).join('')}</select></div>
+            <select name="standard">${STANDARDS.map(s => `<option value="${s}" ${s === pfStd ? 'selected' : ''}>${DOC_STANDARD_NAMES[s]}</option>`).join('')}</select></div>
         </div>
         <div class="form-group"><label>Назва закладу</label>
           <input name="institution" list="pf-institutions" value="${esc(p.institution || '')}" placeholder="Харківський національний університет радіоелектроніки">
@@ -1168,8 +1176,8 @@ async function downloadDocx(id) {
 let reportId     = null;
 let reportKind   = 'lab';                       // 'lab' | 'essay' (реферат)
 let reportLevel  = 'university';                // 'university' (also college) | 'school'
-let reportLanguage = 'uk';                      // document language: 'uk' | 'en' | 'it'
-let reportStandard = 'dstu';                    // formatting: 'dstu' | 'it' (Italia) | 'intl' (APA-like)
+let reportLanguage = 'uk';                      // document language: 'uk' | 'en' | 'it' | 'sk'
+let reportStandard = 'dstu';                    // formatting: 'dstu' | 'it' (Italia) | 'intl' (APA-like) | 'sk' (Slovensko)
 let reportProfileId = null;                     // the user's own format profile the report is laid out by
 let reportFormat = null;                        // its copy (format_profile); null: the built-in one of the standard
 let ownProfiles = [];                           // GET /profiles: the user's own
@@ -1338,7 +1346,7 @@ function ministryFor(language) {
 // Document language and formatting standard; the form shows only what that standard uses
 function setDocLocale(language, standard, { quiet = false } = {}) {
   reportLanguage = DEFAULT_STANDARD[language] ? language : 'uk';
-  reportStandard = ['dstu', 'it', 'intl'].includes(standard) ? standard : DEFAULT_STANDARD[reportLanguage];
+  reportStandard = STANDARDS.includes(standard) ? standard : DEFAULT_STANDARD[reportLanguage];
   const lang = document.getElementById('f-language');
   const std = document.getElementById('f-standard');
   if (lang) lang.value = reportLanguage;
@@ -1605,7 +1613,8 @@ function watchImport(job) {
       : (now.error || 'Не вдалося прочитати методичку'), now.status === 'done' ? 'ok' : 'err');
   }, 10000);
 }
-const FMT_FAMILIES = [['dstu', 'ДСТУ 3008:2015 (Україна)'], ['it', 'Італія (університети)'], ['intl', 'Міжнародне (APA)']];
+const FMT_FAMILIES = [['dstu', 'ДСТУ 3008:2015 (Україна)'], ['it', 'Італія (університети)'], ['intl', 'Міжнародне (APA)'],
+                      ['sk', 'Словаччина (університети)']];
 
 // The methodology a profile was made from: every instruction and what MLGR does about it.
 // Its text stays as written (translate="no").
@@ -3859,22 +3868,26 @@ const blockValueField = b => b.type === 'text' ? 'text' : b.type === 'code' ? 'c
 const COURSE_TITLES = {
   en: { work: ['COURSE PAPER', '(title of the paper)'], project: ['COURSE PROJECT', '(title of the project)'] },
   it: { work: ['ELABORATO DEL CORSO', '(titolo dell’elaborato)'], project: ['PROGETTO DEL CORSO', '(titolo del progetto)'] },
+  sk: { work: ['SEMESTRÁLNA PRÁCA', '(názov práce)'], project: ['SEMESTRÁLNY PROJEKT', '(názov projektu)'] },
 };
 const THESIS_TITLES = {
   en: { bachelor: 'BACHELOR’S THESIS', master: 'MASTER’S THESIS' },
   it: { bachelor: 'TESI DI LAUREA', master: 'TESI DI LAUREA MAGISTRALE' },
+  sk: { bachelor: 'BAKALÁRSKA PRÁCA', master: 'DIPLOMOVÁ PRÁCA' },
 };
+const THESIS_HINT = { it: '(titolo della tesi)', sk: '(názov práce)' };
 const degreeOf = meta => meta?.degree === 'master' ? 'master' : 'bachelor';
 // Mirror of backend course_pages.degree_line
 const degreeLine = (meta, lang = 'uk') => lang === 'uk'
   ? `рівень вищої освіти: ${degreeOf(meta) === 'master' ? 'другий (магістерський)' : 'перший (бакалаврський)'}`
   : lang === 'it' ? (degreeOf(meta) === 'master' ? 'Laurea magistrale' : 'Laurea triennale')
+  : lang === 'sk' ? (degreeOf(meta) === 'master' ? 'Študijný stupeň: druhý (inžiniersky, magisterský)' : 'Študijný stupeň: prvý (bakalársky)')
   : `Degree: ${degreeOf(meta) === 'master' ? 'Master' : 'Bachelor'}`;
 const courseWords = (meta, lang = 'uk', kind = 'course') => {
   if (kind === 'thesis') {
     if (THESIS_TITLES[lang]) {
       const title = THESIS_TITLES[lang][degreeOf(meta)];
-      return { title, task_title: title, genitive: '', noun: '', finished: '', topic_hint: lang === 'it' ? '(titolo della tesi)' : '(title of the thesis)' };
+      return { title, task_title: title, genitive: '', noun: '', finished: '', topic_hint: THESIS_HINT[lang] || '(title of the thesis)' };
     }
     return { title: 'КВАЛІФІКАЦІЙНА РОБОТА', task_title: 'НА КВАЛІФІКАЦІЙНУ РОБОТУ', genitive: 'кваліфікаційної роботи', noun: 'роботи', finished: 'закінченої роботи', topic_hint: '(тема роботи)' };
   }
@@ -3942,6 +3955,7 @@ function taskSheetsHtml(doc) {
 const editable_note = () => '<p class="dv-note">Завдання й календарний план заповнюються у формі редактора (картка «Курсова: завдання і план» чи «Кваліфікаційна: титулка, завдання і реферат»).</p>';
 
 // Ukrainian plural: 1 джерело, 2 джерела, 5 джерел (backend course_pages._plural_uk)
+const pluralSk = (n, one, few, many) => n === 1 ? one : n >= 2 && n <= 4 ? few : many;
 const pluralUk = (n, one, few, many) => n % 10 === 1 && n % 100 !== 11 ? one
   : (n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? few : many);
 
@@ -3959,12 +3973,17 @@ function abstractSheetHtml(doc, images, loc, editAttr, textBlock) {
     ? [`${pages} с.`, tables && `${tables} табл.`, figures && `${figures} рис.`,
        sources && `${sources} ${pluralUk(sources, 'джерело', 'джерела', 'джерел')}`,
        appendices && `${appendices} ${pluralUk(appendices, 'додаток', 'додатки', 'додатків')}`]
+    : loc.lang === 'sk'
+    ? [`${pages} s.`, tables && `${tables} ${pluralSk(tables, 'tabuľka', 'tabuľky', 'tabuliek')}`,
+       figures && `${figures} ${pluralSk(figures, 'obrázok', 'obrázky', 'obrázkov')}`,
+       sources && `${sources} ${pluralSk(sources, 'zdroj', 'zdroje', 'zdrojov')}`,
+       appendices && `${appendices} ${pluralSk(appendices, 'príloha', 'prílohy', 'príloh')}`]
     : loc.lang === 'it'
     ? [`${pages} pp.`, tables && `${tables} ${tables === 1 ? 'tabella' : 'tabelle'}`, figures && `${figures} ${figures === 1 ? 'figura' : 'figure'}`,
        sources && `${sources} ${sources === 1 ? 'fonte' : 'fonti'}`, appendices && `${appendices} ${appendices === 1 ? 'appendice' : 'appendici'}`]
     : [`${pages} p.`, tables && `${tables} table${tables === 1 ? '' : 's'}`, figures && `${figures} figure${figures === 1 ? '' : 's'}`,
        sources && `${sources} reference${sources === 1 ? '' : 's'}`, appendices && `${appendices} appendi${appendices === 1 ? 'x' : 'ces'}`];
-  const head = loc.lang === 'uk' ? 'Кваліфікаційна робота' : loc.lang === 'it' ? 'Tesi' : 'Thesis';
+  const head = { uk: 'Кваліфікаційна робота', it: 'Tesi', sk: 'Záverečná práca' }[loc.lang] || 'Thesis';
   const meta = doc.meta || {};
   return `
       <section class="dv-sheet dv-abstract" id="dv-abstract">
@@ -4036,7 +4055,7 @@ function buildDocSheets(doc, images, { editable = false } = {}) {
         ? `<button class="dv-blk-del" data-act="blkdel" data-path="${path}" data-k="${k}" title="Видалити блок">${ICONS.x}</button>` : '';
       if (b.type === 'text') {
         // «де …» right under a formula: the formula's legend
-        const where = item.blocks[k - 1]?.type === 'formula' && /^\s*(де|where|dove)(?=[\s:]|$)/i.test(b.text || '');
+        const where = item.blocks[k - 1]?.type === 'formula' && /^\s*(де|where|dove|kde)(?=[\s:]|$)/i.test(b.text || '');
         html += `<div class="dv-blk ${where ? 'dv-where' : ''}">${del}${textBlock(bind, 'Текст — що зроблено, які результати', b.text)}</div>`;
       } else if (b.type === 'code') {
         html += `<div class="dv-blk">${del}<p class="dv-cap-left" data-cap-of="${path}" data-sep="${esc(sep)}">${esc(loc.cap('listing', no('listing'), title))}</p>
@@ -4739,8 +4758,9 @@ function createPdfView(root, id) {
 }
 
 function plural(n, one, few, many) {
-  // English, Italian: one / many (the words themselves are translated by i18n.js)
-  if (window.i18n && window.i18n.lang !== 'uk') return n === 1 ? one : many;
+  // the Ukrainian forms are passed; i18n.js translates the one chosen
+  if (window.i18n?.lang === 'sk') return pluralSk(n, one, few, many);            // 1 / 2–4 / 5 and 0
+  if (window.i18n && window.i18n.lang !== 'uk') return n === 1 ? one : many;    // English, Italian
   const m10 = n % 10, m100 = n % 100;
   if (m10 === 1 && m100 !== 11) return one;
   if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return few;

@@ -45,9 +45,19 @@ _REF_WORDS = {
            "formula": (r"(?:formulas?|equations?)", r"eqs?\.")},
     "it": {"figure": (r"figur[ae]", r"figg?\."), "table": (r"tabell[ae]", r"tabb?\."),
            "formula": (r"(?:formul[ae]|equazion[ei])", r"eq\.")},
+    # obrázok, obrázku, obrázky…; tabuľka, tabuliek…; vzorec, vzorca…, rovnica, rovníc…
+    "sk": {"figure": (r"obráz(?:ok|k\w*)", r"obr\."), "table": (r"tabu(?:ľ\w*|liek)", r"tab\."),
+           "formula": (r"(?:vzor(?:ec|c\w*)|rovn(?:ic\w*|íc))", None)},
+}
+# the full and the short word, as the reference-style message names them
+_STYLE_WORDS = {
+    "uk": {"figure": ("рисунок", "рис."), "table": ("таблиця", "табл.")},
+    "en": {"figure": ("Figure", "Fig."), "table": ("Table", "Tab.")},
+    "it": {"figure": ("figura", "fig."), "table": ("tabella", "tab.")},
+    "sk": {"figure": ("obrázok", "obr."), "table": ("tabuľka", "tab.")},
 }
 _NUM = r"(?:[A-ZА-ЯҐЄІЇ]\.)?\d+(?:\.\d+)*"
-_JOIN = r"(?:\s*[–—-]\s*|\s*,\s*(?:(?:та|і|й|and|e)\s+)?|\s+(?:та|і|й|and|e|ed)\s+)"
+_JOIN = r"(?:\s*[–—-]\s*|\s*,\s*(?:(?:та|і|й|and|e|a)\s+)?|\s+(?:та|і|й|and|e|ed|a)\s+)"
 _SEQ = rf"{_NUM}(?:{_JOIN}{_NUM})*"
 
 # masked before checking: inline formulas ($...$ are formulas, where signs and points belong), links
@@ -59,9 +69,13 @@ _NOT_BEFORE = r"(?<![\w.,:/\-+№])"
 _CODE_BEFORE = re.compile(r"(?:ДСТУ|ГОСТ|ISO|IEC|EN|DIN|IEEE|ISBN|ISSN|DOI|УДК|UDC|ЄДРПОУ|ІПН|IBAN|№|N|код\w*|"
                           r"тел\.?|телефон\w*|рахун\w*|артикул\w*|patent\w*|патент\w*)[\s:.]*$", re.I)
 # «у підрозділі 2.3», «рисунок 1.2», «Python 3.11»: a number, not a fraction
-_STRUCTURE_BEFORE = re.compile(r"(?:рис\w*|табл\w*|формул\w*|розд\w*|підрозд\w*|пункт\w*|підпункт\w*|п\.|пп\.|"
+_STRUCTURE_BEFORE = re.compile(r"(?<!\w)(?:рис\w*|табл\w*|формул\w*|розд\w*|підрозд\w*|пункт\w*|підпункт\w*|п|пп|"
                                r"додат\w*|верс\w*|глав\w*|section\w*|chapter\w*|fig\w*|tab\w*|eq\w*|sezion\w*|"
-                               r"capitol\w*|version\w*|ver\.|v)\s*(?:№\s*)?\(?$|[A-Za-z][\w+#-]*\s+$", re.I)
+                               r"capitol\w*|version\w*|ver|v|obr\w*|kapitol\w*|podkapitol\w*|čas[tť]\w*|"
+                               r"podčas[tť]\w*|príloh\w*|vzor\w*|rovnic\w*|verzi\w*)\.?\s*(?:№\s*)?\(?$", re.I)
+# a name before a number in Latin letters: «Python 3.10» in Cyrillic text; in Latin-script text only
+# a capitalised one, so that «hodnota 0.75» is still found
+_NAME_BEFORE = {"uk": re.compile(r"[A-Za-z][\w+#-]*\s+$"), "": re.compile(r"(?<!\w)[A-Z][\w+#-]*\s+$")}
 # the caption an uploaded image gets (routes/upload.py) until the student writes one
 _PLACEHOLDER_CAPTION = re.compile(r"^Зображення [\d.]+$")
 _LIST_ITEM = re.compile(r"^(?:[–—\-•·]\s|[а-яіїєґa-z]\)\s|\d{1,2}\)\s)\s*")
@@ -131,7 +145,7 @@ class _Checker:
         self.findings: list[Finding] = []
         uk = self.lang == "uk"
         self.rules = ["headings", "captions", "units"]
-        if self.lang in ("uk", "it"):
+        if self.lang in ("uk", "it", "sk"):          # decimal comma, digits grouped by spaces
             self.rules.append("numbers")
         if uk:
             self.rules += ["signs", "lists"]
@@ -207,10 +221,11 @@ class _Checker:
                 if grouped != digits:
                     self.add("numbers", f"Числа з чотирьох і більше цифр ділять пробілами на групи по три: «{grouped}».",
                              at, line, m.start(), m.end())
-        if self.lang in ("uk", "it"):
+        if self.lang in ("uk", "it", "sk"):
             for m in re.finditer(r"(?<![\w.,/\-])(\d+)\.(\d+)(?![\w]|\.\d)", plain):
                 before = plain[max(0, m.start() - 24):m.start()]
-                if _STRUCTURE_BEFORE.search(before) or m.group(0) in self.structure_numbers:
+                name = _NAME_BEFORE["uk" if self.lang == "uk" else ""]
+                if _STRUCTURE_BEFORE.search(before) or name.search(before) or m.group(0) in self.structure_numbers:
                     continue
                 if before.endswith("(") and plain[m.end():m.end() + 1] == ")":      # «(1.3)»: a formula
                     continue
@@ -321,8 +336,7 @@ class _Checker:
         for kind, found in styles.items():
             if len(found) == 2:
                 at, line, start, end = found["short"]
-                full_word, short_word = (("рисунок", "рис.") if kind == "figure" else ("таблиця", "табл.")) \
-                    if self.lang == "uk" else (("Figure", "Fig.") if kind == "figure" else ("Table", "Tab."))
+                full_word, short_word = _STYLE_WORDS.get(self.lang, _STYLE_WORDS["en"])[kind]
                 what = "рисунки" if kind == "figure" else "таблиці"
                 self.add("ref_style", f"Посилання на {what} записано і повністю («{full_word}»), і скорочено "
                          f"(«{short_word}») — оберіть один варіант.", at, line, start, end)

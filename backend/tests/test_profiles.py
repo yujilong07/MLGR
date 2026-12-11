@@ -68,7 +68,7 @@ def test_kind_rules_come_from_the_profile(tmp_path, monkeypatch):
 
 def test_profile_crud_and_report(client, auth_headers):
     listed = client.get("/profiles", headers=auth_headers).json()
-    assert [p["id"] for p in listed["presets"]] == ["dstu", "it", "intl"] and listed["own"] == []
+    assert [p["id"] for p in listed["presets"]] == ["dstu", "it", "intl", "sk"] and listed["own"] == []
 
     created = client.post("/profiles", headers=auth_headers,
                           json={"name": "ХНУРЕ, економіка 2022", "data": _custom(margins_mm=[25, 15, 20, 30])})

@@ -8,7 +8,7 @@
 
 Write the content; MLGR builds a properly formatted `.docx`, PDF or LaTeX document,
 and AI drafts the introduction and the conclusion from your own work.
-In Ukrainian, English or Italian, formatted the way that country expects.
+In Ukrainian, English, Italian or Slovak, formatted the way that country expects.
 
 <a href="https://mlgr.onrender.com"><img src="https://img.shields.io/badge/▶%20Try%20it%20live-mlgr.onrender.com-ec4899?style=for-the-badge&labelColor=2b2040" alt="Try it live"></a>
 
@@ -90,10 +90,11 @@ In Ukrainian, English or Italian, formatted the way that country expects.
 </td>
 <td valign="top">
 
-### 🌍 Three languages, three standards
-- Interface in **Українська · English · Italiano**, picked from the browser, switchable on every page
+### 🌍 Four languages, four standards
+- Interface in **Українська · English · Italiano · Slovenčina**, picked from the browser, switchable on every page
 - Each report has its own **document language** and **formatting standard**:
-  ДСТУ 3008:2015 (Ukraine), Italian university conventions (frontespizio, *Figura 1:*), international APA-like
+  ДСТУ 3008:2015 (Ukraine), Italian university conventions (frontespizio, *Figura 1:*), international APA-like,
+  Slovak university conventions (titulný list, *Obrázok 1:*, references by STN ISO 690)
 - They are chosen separately: an English-taught programme at a Ukrainian university writes in English, formatted by ДСТУ
 - Headings, captions, title pages and AI text follow the document's language
 
@@ -221,7 +222,7 @@ MLGR/
 │   └── tests/
 ├── frontend/              # landing, auth, dashboard, editor
 │   ├── i18n.js            # interface language: translates the pages as they render
-│   └── i18n-dict.js       # [Ukrainian, English, Italian] for every interface string
+│   └── i18n-dict.js       # [Ukrainian, English, Italian, Slovak] for every interface string
 ├── deploy/                # Caddyfile, .env example for a VPS
 ├── docs/assets/           # logo, demo GIFs
 ├── Dockerfile             # Render: API + frontend in one container
@@ -285,7 +286,7 @@ master            production: Render deploys every push
 4. Urgent production fixes: a `fix/*` branch from `master`, merged into `master` and then into `develop`.
 
 **Translations.** The pages and `app.js` are written in Ukrainian; [`frontend/i18n-dict.js`](frontend/i18n-dict.js)
-holds `[Ukrainian, English, Italian]` for each string (`{0}` marks a part that changes). Open a page with
+holds `[Ukrainian, English, Italian, Slovak]` for each string (`{0}` marks a part that changes). Open a page with
 another interface language and run `i18n.missing` in the console to list what is not translated yet.
 Words that go into the documents live in [`backend/app/services/locale.py`](backend/app/services/locale.py).
 

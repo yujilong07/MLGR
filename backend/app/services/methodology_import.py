@@ -431,7 +431,7 @@ def read_part(sentences: list[str], numbers: list[int], n: int, total: int, prev
 
 # ── the profile ─────────────────────────────────────────────────────────────
 
-FAMILY_OF_LANGUAGE = {"uk": "dstu", "it": "it"}
+FAMILY_OF_LANGUAGE = {"uk": "dstu", "it": "it", "sk": "sk"}
 
 
 def _coerce(value, kind: str):

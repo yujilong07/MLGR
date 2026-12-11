@@ -194,13 +194,19 @@ _SPECIAL_TITLES = {
     "references": "references", "bibliography": "references", "bibliografia": "references",
     "riferimenti": "references", "riferimenti bibliografici": "references",
     "abbreviations": "abbreviations", "abbreviazioni": "abbreviations", "list of abbreviations": "abbreviations",
+    # Slovak works
+    "cieľ práce": "goal", "cieľ": "goal", "ciele práce": "goal", "úvod": "introduction",
+    "záver": "conclusion", "závery": "conclusion",
+    "zoznam použitej literatúry": "references", "zoznam literatúry": "references", "literatúra": "references",
+    "zoznam bibliografických odkazov": "references",
+    "zoznam skratiek a značiek": "abbreviations", "zoznam skratiek": "abbreviations",
 }
 _NOISE = re.compile(
     r"\\(maketitle|tableofcontents|newpage|clearpage|pagebreak|noindent|centering|"
     r"bigskip|medskip|smallskip|hfill|vfill|indent|par(?![a-z]))\b\s*"
     r"|\\(label|vspace\*?|hspace\*?|addcontentsline|setcounter|thispagestyle|pagestyle)\s*(\{[^{}]*\}\s*)+"
 )
-_CHAPTER_CONCLUSIONS = re.compile(r"(висновки до розділу|conclusions to chapter|conclusioni del capitolo)\s*\d*\.?$",
+_CHAPTER_CONCLUSIONS = re.compile(r"(висновки до розділу|conclusions to chapter|conclusioni del capitolo|zhrnutie kapitoly)\s*\d*\.?$",
                                   re.I)
 _HEADING_CMD = {2: "\\subsection", 3: "\\subsubsection", 4: "\\paragraph"}
 _FORMAT_CMDS = ("textbf", "textit", "emph", "underline", "texttt", "textrm", "textsc", "textsf", "mbox", "text")
@@ -744,7 +750,7 @@ def _title_page_tex(report) -> str:
     return "\\begin{titlepage}\n" + "\n".join(out) + "\n\\end{titlepage}\n"
 
 
-_POLYGLOSSIA = {"uk": "ukrainian", "en": "english", "it": "italian"}
+_POLYGLOSSIA = {"uk": "ukrainian", "en": "english", "it": "italian", "sk": "slovak"}
 _LABELSEP = {" – ": "endash", ": ": "colon", ". ": "period"}
 
 

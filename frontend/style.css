@@ -894,8 +894,9 @@ body.pv-open { overflow: hidden; }
 }
 .dv-sheet p { margin: 0; text-indent: var(--indent); text-align: justify; }
 .dv-title p, .dv-sign p { text-indent: 0; text-align: center; }
+.dv-title .dv-p { text-align: center; }
 .dv-sign { display: grid; grid-template-columns: 1fr 1fr; }
-.dv-sign p { text-align: left; }
+.dv-sign p, .dv-sign .dv-p { text-align: left; }
 .dv-gender {
   padding: 0; border: none; background: none; font: inherit; color: inherit; cursor: pointer;
   border-bottom: 1px dashed #9ca3af;

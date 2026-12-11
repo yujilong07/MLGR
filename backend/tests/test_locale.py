@@ -148,3 +148,55 @@ def test_templates_endpoint_has_locales(client):
     assert data["locales"]["text"]["it"]["figure"] == "Figura"
     assert data["template_prefix"]["it"]["en"] == "it_en_"
     assert any(i["name"] == "Politecnico di Milano" for i in data["institutions_by_standard"]["it"])
+
+
+def _slovak(**kw):
+    return _report("sk", institution="Technická univerzita v Košiciach", city="Košice", student_name="Jana Nováková",
+                   teacher="doc. Ing. Peter Horváth, PhD.", **kw)
+
+
+def test_slovak_standard_and_outline_words():
+    assert doc_locale.normalize("sk") == doc_locale.DocLocale("sk", "sk")
+    headings = [b.display_text for b in iter_report_blocks(_slovak()) if isinstance(b, Heading)]
+    assert headings == ["Cieľ práce", "1 Procedimento", "Záver", "Zoznam použitej literatúry", "Príloha A"]
+
+
+def test_slovak_docx(tmp_path, monkeypatch):
+    """The titulný list (school, title, kind, Predmet / Vyučujúci, city and year, Vypracovala) and the STN layout."""
+    monkeypatch.setenv("GENERATED_DIR", str(tmp_path))
+    r = _slovak()
+    assert template_id(r) == "sk_sk_university_lab"
+    doc = Document(build_report_docx(r))
+    texts = [p.text for p in doc.paragraphs]
+    for line in ("Technická univerzita v Košiciach", "Protokol z laboratórneho cvičenia", "Predmet: Algoritmi",
+                 "Vyučujúci: doc. Ing. Peter Horváth, PhD.", "Obsah", "Tabuľka 1: Risultati",
+                 "Výpis 1: Procedimento", "[1] Fonte"):
+        assert line in texts, line
+    cells = [c.text for t in doc.tables for row in t.rows for c in row.cells]
+    assert "Košice 2025" in cells and "Vypracovala:" in cells and "Jana Nováková" in cells
+    assert doc.styles["Normal"].font.size == Pt(12)
+    assert round(doc.sections[-1].left_margin.mm) == 35
+
+
+def test_slovak_title_page_in_other_standards():
+    assert template_id(_report("sk", "it")) == "sk_sk_university_lab"      # Slovak words keep the Slovak page
+    assert template_id(_report("sk", "dstu")).startswith("dstu_en_")      # a Ukrainian university: ДСТУ layout
+    assert template_id(_report("en", "sk")) == "intl_en_university_lab"
+
+
+def test_slovak_latex_and_ai_language():
+    r = _slovak()
+    tex = build_tex_document(r, to_latex_body(r))
+    assert "\\setdefaultlanguage{slovak}" in tex and "\\section*{Cieľ práce}" in tex
+    parsed = parse_latex_body("\\section*{Úvod}\nA.\n\\section{Jedna}\nB.\n\\section*{Záver}\nC.", "essay")
+    assert parsed["introduction"] == "A." and parsed["conclusion"] == "C."
+    assert "slovenčina" in ai_service.build_report_context(r)
+
+
+def test_slovak_report_and_templates_endpoint(client, auth_headers):
+    body = {"title": "T", "discipline": "D", "teacher": "T", "group": "G", "language": "sk"}
+    sk = client.post("/reports", headers=auth_headers, json=body).json()
+    assert (sk["language"], sk["standard"]) == ("sk", "sk")
+    data = client.get("/templates").json()
+    assert data["locales"]["text"]["sk"]["figure"] == "Obrázok"
+    assert any(i["city"] == "Bratislava" for i in data["institutions_by_standard"]["sk"])

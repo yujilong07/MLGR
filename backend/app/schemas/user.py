@@ -5,7 +5,7 @@ from typing import Annotated, Literal, Optional
 Short = Annotated[str, Field(max_length=500)]
 
 
-Lang = Literal["uk", "en", "it"]
+Lang = Literal["uk", "en", "it", "sk"]
 
 
 def _password_min_length(v: str) -> str:
@@ -85,8 +85,8 @@ class Profile(BaseModel):
     """Defaults for new reports ("Мої дані"); every field is optional."""
     level: Optional[Literal["university", "school"]] = None
     # defaults for new reports: document language and formatting standard
-    language: Optional[Literal["uk", "en", "it"]] = None
-    standard: Optional[Literal["dstu", "it", "intl"]] = None
+    language: Optional[Lang] = None
+    standard: Optional[Literal["dstu", "it", "intl", "sk"]] = None
     ministry: Optional[Short] = None
     institution: Optional[Short] = None
     city: Optional[Short] = None
