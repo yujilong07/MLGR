@@ -6,15 +6,31 @@ const API_URL = location.port === '3000' ? 'http://localhost:8000' : '/api';
 /* ═══════════════════════════════════════════════════════
    AUTH
 ═══════════════════════════════════════════════════════ */
+// A session token expires (the server says when, in its "exp"). An expired one left in the
+// browser must count as none: otherwise the login page sends you on to the app, its first
+// request is refused, and you are thrown back out
+const tokenAlive = t => {
+  try {
+    const { exp } = JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return !exp || exp * 1000 > Date.now() + 10_000;
+  } catch { return false; }
+};
+const SESSION_ENDED = 'auth.html?tab=login&ended=1';
+
 const auth = {
-  token:      () => localStorage.getItem('mlgr_token'),
+  token: () => {
+    const t = localStorage.getItem('mlgr_token');
+    if (t && !tokenAlive(t)) { auth.clearToken(); auth.clearUser(); auth.ended = true; return null; }
+    return t;
+  },
+  ended: false,
   setToken:   (t) => localStorage.setItem('mlgr_token', t),
   clearToken: () => localStorage.removeItem('mlgr_token'),
   user:       () => { try { return JSON.parse(localStorage.getItem('mlgr_user')); } catch { return null; } },
   setUser:    (u) => localStorage.setItem('mlgr_user', JSON.stringify(u)),
   clearUser:  () => localStorage.removeItem('mlgr_user'),
   guard: () => {
-    if (!auth.token()) { window.location.href = 'auth.html'; }
+    if (!auth.token()) { window.location.href = auth.ended ? SESSION_ENDED : 'auth.html'; }
   },
   logout: async () => {
     try { await req('DELETE', '/auth/logout'); } catch { /* ignore */ }
@@ -27,11 +43,19 @@ const auth = {
 /* ═══════════════════════════════════════════════════════
    HTTP CLIENT
 ═══════════════════════════════════════════════════════ */
+// While the user works the server renews the session: a fresh token comes in X-Session-Token
+async function apiFetch(url, options) {
+  const res = await fetch(url, options);
+  const fresh = res.headers.get('X-Session-Token');
+  if (fresh) auth.setToken(fresh);
+  return res;
+}
+
 async function req(method, path, body) {
   const headers = { 'Content-Type': 'application/json' };
   if (auth.token()) headers['Authorization'] = `Bearer ${auth.token()}`;
 
-  const res = await fetch(`${API_URL}${path}`, {
+  const res = await apiFetch(`${API_URL}${path}`, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -40,7 +64,9 @@ async function req(method, path, body) {
   // 401 on a normal request = the session expired -> back to the start page. But a wrong password
   // on /auth/login is also 401: that one must reach the form as an error message
   if (res.status === 401 && !path.startsWith('/auth/login') && !path.startsWith('/auth/register')) {
-    auth.clearToken(); auth.clearUser(); window.location.href = 'index.html'; return;
+    // the caller never hears back: no error message flashes while the page goes
+    auth.clearToken(); auth.clearUser(); window.location.href = SESSION_ENDED;
+    return new Promise(() => {});
   }
   if (res.status === 204) return null;
   if (!res.ok) {
@@ -51,7 +77,7 @@ async function req(method, path, body) {
 }
 
 async function download(path, filename) {
-  const res = await fetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${auth.token()}` } });
+  const res = await apiFetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${auth.token()}` } });
   if (!res.ok) throw new Error('Не вдалось скачати файл');
   const blob = await res.blob();
   const url  = URL.createObjectURL(blob);
@@ -680,6 +706,10 @@ function initAuth() {
 
   // відкрити таб реєстрації якщо прийшли з лендінгу з ?tab=register
   const startTab = new URLSearchParams(window.location.search).get('tab');
+  if (new URLSearchParams(window.location.search).get('ended')) {
+    toast('Сесія завершилась — увійдіть знову');
+    history.replaceState(null, '', location.pathname + '?tab=login');
+  }
 
   const tabs        = document.querySelectorAll('.tab-btn');
   const loginForm   = document.getElementById('form-login');
@@ -1478,7 +1508,7 @@ let importPoll = null;
 async function uploadMethodology(file) {
   const fd = new FormData();
   fd.append('file', file);
-  const res = await fetch(`${API_URL}/profiles/imports`, {
+  const res = await apiFetch(`${API_URL}/profiles/imports`, {
     method: 'POST', headers: { Authorization: `Bearer ${auth.token()}` }, body: fd,
   });
   const body = await res.json().catch(() => ({}));
@@ -2919,7 +2949,7 @@ async function uploadDocument(input, sectionPath) {
     fd.append('file', file);
     fd.append('report_id', reportId);
     fd.append('section_path', sectionPath);
-    const res = await fetch(`${API_URL}/upload/document`, {
+    const res = await apiFetch(`${API_URL}/upload/document`, {
       method: 'POST', headers: { Authorization: `Bearer ${auth.token()}` }, body: fd,
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Upload failed');
@@ -2946,7 +2976,7 @@ async function uploadImages(id, files, sectionPath) {
     fd.append('report_id', id);
     fd.append('section_path', sectionPath);
     try {
-      const res = await fetch(`${API_URL}/upload/image`, {
+      const res = await apiFetch(`${API_URL}/upload/image`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${auth.token()}` },
         body: fd,
@@ -3770,7 +3800,7 @@ function fileName(title, ext) {
 }
 
 async function fetchBytes(path) {
-  const res = await fetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${auth.token()}` } });
+  const res = await apiFetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${auth.token()}` } });
   if (res.status === 404) throw new Error('PDF_UNAVAILABLE');
   if (!res.ok) throw new Error('Не вдалося завантажити файл');
   return res.arrayBuffer();

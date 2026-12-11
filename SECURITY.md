@@ -18,6 +18,7 @@ within a few days.
 | Draining the shared AI quota | 10 / minute and 100 / day per user for every AI feature |
 | Server out of memory | Requests over 5 MB (images: 16 MB) are refused before they are read; images over 40 megapixels are refused before decoding |
 | Filling the database | Size limits on every report field; at most 300 reports per user, 150 images per report, 300 MB of images per user |
+| Sessions left open | A session token lives an hour; while the user works, requests in its second half bring a fresh one (`X-Session-Token`), so an hour without activity ends the session. Logging out revokes the token |
 | Tokens leaking through logs | Streams (EventSource) use a separate one-minute token that opens streams only |
 | Forgotten password, stolen session | Reset by an e-mailed link: 32 random bytes, only their SHA-256 stored, one use, an hour; the token sits after `#`, so it never reaches server logs or a `Referer`. A reset ends every older session (a token version in each JWT) and lifts the login lock |
 | Finding out who is registered | "Forgot password" answers the same for every address, and the letter goes out after the response |
