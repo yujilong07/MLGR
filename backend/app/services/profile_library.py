@@ -3,7 +3,9 @@ of the methodology listed and what MLGR does about it (profiles.Instruction).
 
 A user picks one in the editor and gets their own copy (routes/profiles.py), which they can
 change. Uploaded methodologies (step 3) produce the same structure."""
-from app.services.profiles import Instruction, KindRules, LayoutSpec, ProfileData, Source
+from app.services.profile_library_nure import (NURE_MEEPP_2019, NURE_MTE_2020, NURE_ST_MASTER_2018,
+                                              NURE_ST_MASTER_2021)
+from app.services.profiles import KINDS, Instruction, KindRules, LayoutSpec, ProfileData, Source
 
 # what the text checker (services/text_check.py) does about an instruction
 _CHECK = "Перевірка тексту в редакторі "
@@ -302,6 +304,21 @@ _NURE_KIND = dict(local_numbering=True, new_page_sections=True, h1_space_after=2
                   sub_space_after=2, spaced_blocks=True, numbers_from_body=True, always_references=True,
                   tight_headings=True, references_title="references_course")
 
+# the bachelor's methodologies of МТЕ and МЕЕПП (profile_library_nure): margins 20/10/20/30, «Таблиця» on the
+# left, two blank lines around headings, none between two headings
+_NURE_BACHELOR_LAYOUT = LayoutSpec(
+    font_pt=14, line_spacing=1.5, margins_mm=(20, 10, 20, 30), indent_cm=1.25, justify=True, h1_upper=True,
+    h1_align="center", sub_indent=True, h3_italic=False, caption_sep=" – ", table_caption_align="left",
+    page_number="top-right", code_pt=12, table_pt=12, hint_pt=10, reference_format="{n}. {text}",
+    formula_where_indent=False, hyphenation=False)
+_NURE_BACHELOR_KIND = dict(_NURE_KIND)
+del _NURE_BACHELOR_KIND["references_title"]
+# the master's methodologies of системотехніка (КМІТ): margins from 20/10/20/25, interval 1,3 (33–35 lines),
+# «not less than two font heights» around every heading — one blank line, also between two headings
+_NURE_MASTER_LAYOUT = _NURE_BACHELOR_LAYOUT.model_copy(update={"line_spacing": 1.3, "margins_mm": (20, 10, 20, 25)})
+_NURE_MASTER_KIND = dict(_NURE_KIND, h1_space_after=1, sub_space_before=1, sub_space_after=1, tight_headings=False)
+_KMIT_PAGE = "https://nure.ua/department/kafedra-komputernogo-modeluvannya-ta-intelektualnyh-tekhnologiy"
+
 LIBRARY: dict[str, dict] = {
     "nure-econ-2022": {
         "name": "ХНУРЕ · 051 Економіка, 073 Менеджмент (2022)",
@@ -318,6 +335,65 @@ LIBRARY: dict[str, dict] = {
                       "для здобувачів усіх форм навчання спеціальностей 051 Економіка та 073 Менеджмент. "
                       "Харків: ХНУРЕ, 2022. 26 с.",
                 instructions=NURE_ECON_2022,
+            ),
+        ),
+    },
+    "nure-mte-bachelor-2020": {
+        "name": "ХНУРЕ · 152 Метрологія та інформаційно-вимірювальна техніка, бакалавр (2020)",
+        "data": ProfileData(
+            family="dstu", layout=_NURE_BACHELOR_LAYOUT,
+            kinds={k: KindRules(**_NURE_BACHELOR_KIND, references_title="references") for k in KINDS},
+            source=Source(
+                title="Методичні вказівки до підготовки атестаційної роботи бакалавра для студентів усіх форм "
+                      "навчання спеціальності 152 Метрологія та інформаційно-вимірювальна техніка, освітня програма "
+                      "«Технічна експертиза». Кафедра метрології та технічної експертизи. Харків: ХНУРЕ, 2020.",
+                url="http://mte.nure.ua/pdf/bakalavr21.pdf",
+                instructions=NURE_MTE_2020,
+            ),
+        ),
+    },
+    "nure-meepp-bachelor-2019": {
+        "name": "ХНУРЕ · 171 Електроніка, 153 Мікро- та наносистемна техніка, бакалавр (2019)",
+        "data": ProfileData(
+            family="dstu", layout=_NURE_BACHELOR_LAYOUT,
+            kinds={k: KindRules(**_NURE_BACHELOR_KIND, references_title="references_course") for k in KINDS},
+            source=Source(
+                title="Методичні вказівки до підготовки атестаційної роботи бакалавра для студентів усіх форм "
+                      "навчання спеціальностей 171 Електроніка та 153 Мікро- та наносистемна техніка. Кафедра "
+                      "мікроелектроніки, електронних приладів та пристроїв. Харків: ХНУРЕ, 2019.",
+                url="http://meda.nure.ua/wp-content/uploads/2024/05/"
+                    "4.metod_vkazivky_do_pidgotovky-_kvalifik._roboty_bakalavra.pdf",
+                instructions=NURE_MEEPP_2019,
+            ),
+        ),
+    },
+    "nure-sp-master-2021": {
+        "name": "ХНУРЕ · 122 Комп’ютерні науки, «Системне проєктування», магістр (2021)",
+        "data": ProfileData(
+            family="dstu", layout=_NURE_MASTER_LAYOUT,
+            kinds={k: KindRules(**_NURE_MASTER_KIND) for k in KINDS},
+            source=Source(
+                title="Методичні вказівки до організації виконання та захисту кваліфікаційної роботи на здобуття "
+                      "другого (магістерського) рівня вищої освіти спеціальності 122 Комп’ютерні науки, "
+                      "освітньо-наукова програма «Системне проєктування». Кафедра системотехніки (нині КМІТ). "
+                      "Харків: ХНУРЕ, 2021.",
+                url=_KMIT_PAGE,
+                instructions=NURE_ST_MASTER_2021,
+            ),
+        ),
+    },
+    "nure-itp-master-2018": {
+        "name": "ХНУРЕ · 122 Комп’ютерні науки, «Інформаційні технології проектування», магістр (2018)",
+        "data": ProfileData(
+            family="dstu", layout=_NURE_MASTER_LAYOUT,
+            kinds={k: KindRules(**_NURE_MASTER_KIND) for k in KINDS},
+            source=Source(
+                title="Методичні вказівки до організації виконання та захисту атестаційної роботи на здобуття "
+                      "другого (магістерського) рівня вищої освіти спеціальності 122 Комп’ютерні науки, освітня "
+                      "програма «Інформаційні технології проектування». Кафедра системотехніки (нині КМІТ). "
+                      "Харків: ХНУРЕ, 2018.",
+                url=_KMIT_PAGE,
+                instructions=NURE_ST_MASTER_2018,
             ),
         ),
     },
