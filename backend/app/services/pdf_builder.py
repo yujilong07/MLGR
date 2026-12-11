@@ -16,7 +16,8 @@ import re
 from app.services.content import bind_units, extra_indents, formula_rows, split_inline
 from app.services.math_render import FormulaError, latex_to_svg
 from app.services.course_pages import (
-    abstract_counts_line, abstract_keywords, abstract_paragraphs, calendar_rows, course_words, is_thesis,
+    abstract_counts_line, abstract_keywords, abstract_paragraphs, calendar_rows, course_words, english_abstract,
+    is_thesis, numbers_start,
     report_meta_value, supervisors, task_fields, task_heading_lines, task_sheet_as_one_page, wants_task_sheet,
     wants_toc,
 )
@@ -86,7 +87,9 @@ pre {
 
 /* essay / course work: title page, task, plan and ЗМІСТ are counted but carry no page number */
 @page front { @@@pagebox@@ { content: none; } }
-.from-body .title, .from-body .toc, .from-body .task, .from-body .plan, .from-body .abstract { page: front; }
+.from-body .title, .from-body .task, .from-body .plan { page: front; }
+/* …the abstract and ЗМІСТ too, unless the methodology numbers them (KindRules.numbers_start) */
+.from-body:not(.num-abstract) .abstract, .from-body:not(.num-abstract):not(.num-contents) .toc { page: front; }
 /* a thesis: the task and the calendar plan on its back are one sheet, numbered as one page */
 @page sheet-back { counter-increment: page 0; @@@pagebox@@ { content: none; } }
 .task-one .plan { page: sheet-back; }
@@ -285,16 +288,17 @@ def _task_pages(report):
 END_ANCHOR = "_TocEnd"
 
 
-def _abstract(report, counts: dict, pages: int) -> str:
-    """РЕФЕРАТ of a thesis: the counts line, the key words, the text."""
+def _abstract(report, counts: dict, pages: int, english: bool = False) -> str:
+    """РЕФЕРАТ of a thesis: the counts line, the key words, the text; english: its ABSTRACT in English."""
     loc = doc_locale.current()
-    title = loc.text["abstract"]
-    keywords = abstract_keywords(report)
-    return ('<section class="abstract">'
+    title = doc_locale.TEXT["en"]["abstract"] if english else loc.text["abstract"]
+    keywords = abstract_keywords(report, english)
+    lang = ' lang="en"' if english else ''
+    return (f'<section class="abstract"{lang}>'
             f'<p class="abstract-title">{escape(title.upper() if loc.layout.h1_upper else title)}</p>'
-            f'<p>{escape(abstract_counts_line(report, {**counts, "pages": pages}))}</p>'
+            f'<p>{escape(abstract_counts_line(report, {**counts, "pages": pages}, "en" if english else ""))}</p>'
             + (f'<p>{escape(keywords)}</p>' if keywords else '')
-            + ''.join(f'<p>{_inline_html(line)}</p>' for line in abstract_paragraphs(report))
+            + ''.join(f'<p>{_inline_html(line)}</p>' for line in abstract_paragraphs(report, english))
             + '</section>')
 
 
@@ -405,14 +409,17 @@ def _build_html(report, images, pages=0):
 
     css = _css(style)
     contents = loc.text["contents"]
+    start = numbers_start(report)
     classes = " ".join(c for c, on in (("from-body", style.numbers_from_body), ("spaced", style.spaced_blocks),
-                                       ("task-one", task_sheet_as_one_page(report)), (style.kind, True)) if on)
+                                       ("task-one", task_sheet_as_one_page(report)), (style.kind, True),
+                                       ("num-" + start, start != "body")) if on)
     return (
         f'<!DOCTYPE html><html lang="{loc.language}"><head><meta charset="utf-8"><style>{css}</style></head>'
         f'<body class="{classes}">'
         + _title_page(report)
         + (_task_pages(report) if wants_task_sheet(report) else '')
         + (_abstract(report, work_counts(report, images), pages) if is_thesis(report) else '')
+        + (_abstract(report, work_counts(report, images), pages, english=True) if english_abstract(report) else '')
         + (f'<section class="toc"><p class="toc-title">{escape(contents.upper() if loc.layout.h1_upper else contents)}</p>'
            + ''.join(toc) + '</section>' if wants_toc(report) else '')
         + ''.join(body)

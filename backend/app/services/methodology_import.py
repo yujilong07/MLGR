@@ -36,7 +36,7 @@ from app.services.profiles import ADDED_HOW, CHECKER_HOW, KINDS, PRESETS, Profil
 
 logger = structlog.get_logger().bind(service="methodology")
 
-PROMPT_VERSION = "9"
+PROMPT_VERSION = "10"
 QUEUED, RUNNING, DONE, ERROR = "queued", "running", "done", "error"
 READING, CHECKING, WAITING = "reading", "checking", "waiting"
 STALE = timedelta(minutes=12)            # a part never takes that long: the job's process is gone
@@ -75,6 +75,8 @@ SETTINGS = {
     "toc_upper": ("layout.toc_upper", "contents repeat heading capitals", "зміст великими літерами", "bool"),
     "formula_where_indent": ("layout.formula_where_indent", "\"where\" line under a formula at the indent", "рядок «де …» з абзацного відступу", "bool"),
     "hyphenation": ("layout.hyphenation", "hyphenation allowed", "переноси слів", "bool"),
+    "appendix_upper": ("layout.appendix_upper", "word ДОДАТОК in capitals (false: «Додаток А»)", "слово «Додаток» великими літерами", "bool"),
+    "keywords_sorted": ("layout.keywords_sorted", "abstract key words in alphabetical order", "ключові слова за абеткою", "bool"),
     "local_numbering": ("kind.local_numbering", "figures/tables numbered within section", "нумерація в межах розділу", "bool"),
     "new_page_sections": ("kind.new_page_sections", "sections start on a new page", "розділи з нової сторінки", "bool"),
     "h1_space_after": ("kind.h1_space_after", "blank lines after section heading 0-4", "порожніх рядків після заголовка розділу", "int"),
@@ -84,6 +86,8 @@ SETTINGS = {
     "spaced_blocks": ("kind.spaced_blocks", "blank line around figures/formulas/tables", "порожній рядок довкола рисунків, формул, таблиць", "bool"),
     "numbers_from_body": ("kind.numbers_from_body", "title, task, contents counted, no page number", "титулка й зміст без номерів сторінок", "bool"),
     "always_references": ("kind.always_references", "reference list required", "перелік джерел обов’язковий", "bool"),
+    "numbers_start": ("kind.numbers_start", "with numbers_from_body, first page with a number body|contents|abstract", "перша сторінка з номером", "str"),
+    "abstract_english": ("kind.abstract_english", "abstract also in English", "реферат і англійською", "bool"),
     "references_title": ("kind.references_title", "reference heading references|references_course (Перелік джерел посилання)", "заголовок переліку джерел", "str"),
     "page_number_pt": ("kind.page_number_pt", "page number size pt", "кегль номера сторінки", "int"),
 }
@@ -471,7 +475,8 @@ def _get(data: dict, path: str, kind: str = "lab"):
 
 _VALUES_UK = {"top-right": "справа вгорі", "bottom-center": "унизу по центру", "center": "по центру",
               "left": "зліва", "indent": "з абзацного відступу", "references": "«Перелік посилань»",
-              "references_course": "«Перелік джерел посилання»"}
+              "references_course": "«Перелік джерел посилання»", "body": "після змісту", "contents": "зміст",
+              "abstract": "реферат"}
 
 
 def _shown(value, kind: str) -> str:

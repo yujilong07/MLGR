@@ -930,7 +930,7 @@ h2.dv-h { text-align: left; text-indent: var(--indent); }
 .dv-fig figcaption { text-align: center; }
 
 /* Switches of the format profile (docLocale().sheet) */
-.h1-plain h1.dv-h, .h1-plain .dv-h.dv-app .dv-num { text-transform: none; }
+.h1-plain h1.dv-h, .h1-plain .dv-h.dv-app .dv-num, .app-plain .dv-h.dv-app .dv-num { text-transform: none; }
 .h1-left h1.dv-h { text-align: left; }
 .sub-flat h2.dv-h, .sub-flat h3.dv-h, .sub-flat h4.dv-h { text-indent: 0; }
 .h3-italic h3.dv-h, .h3-italic h4.dv-h { font-style: italic; }
