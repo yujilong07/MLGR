@@ -1,0 +1,64 @@
+# deployKF 0.1.5 "app-of-apps": the ArgoCD Application that, through the deployKF plugin,
+# generates the Applications of every Kubeflow part (cert-manager, istio, auth, dashboard,
+# pipelines...). Structure from https://www.deploykf.org/guides/local-quickstart/
+#
+# The values are set right here, in the manifest (parameter "values"), over sample-values.yaml.
+# For a 16 GB laptop the tools MLGR does not use are switched off: only Kubeflow Pipelines stays.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: deploykf-app-of-apps
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: deploykf-app-of-apps
+    app.kubernetes.io/part-of: deploykf
+spec:
+  project: "default"
+  source:
+    repoURL: "https://github.com/deployKF/deployKF.git"
+    targetRevision: "v0.1.5"
+    path: "."
+    plugin:
+      name: "deploykf"
+      parameters:
+        - name: "source_version"
+          string: "0.1.5"
+        - name: "values_files"
+          array:
+            - "./sample-values.yaml"
+        - name: "values"
+          string: |
+            argocd:
+              namespace: argocd
+              project: default
+
+            deploykf_core:
+              deploykf_profiles_generator:
+                ## the profiles (namespaces) of Kubeflow; team-1 and team-1-prod are deployKF's own
+                profiles:
+                  - name: team-1
+                    members:
+                      - group: team-1
+                        access:
+                          role: edit
+                          notebooksAccess: true
+                  - name: team-1-prod
+                    members:
+                      - group: team-1
+                        access:
+                          role: view
+                          notebooksAccess: false
+
+            kubeflow_tools:
+              katib:
+                enabled: false
+              notebooks:
+                enabled: false
+              tensorboards:
+                enabled: false
+              training_operator:
+                enabled: false
+              pipelines: {}
+  destination:
+    server: "https://kubernetes.default.svc"
+    namespace: "argocd"
