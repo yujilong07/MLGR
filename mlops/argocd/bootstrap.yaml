@@ -1,0 +1,18 @@
+# The one Application applied by hand (kubectl apply -f). Everything else ArgoCD takes from Git:
+# the folder mlops/argocd/apps of this repository, i.e. the deployKF app-of-apps with its values.
+# A change of the values pushed to Git makes this Application OutOfSync; a sync delivers it.
+# The sync is manual on purpose, so that OutOfSync -> Synced can be seen and shown.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: mlgr-bootstrap
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/yujilong07/MLGR.git
+    targetRevision: develop
+    path: mlops/argocd/apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
